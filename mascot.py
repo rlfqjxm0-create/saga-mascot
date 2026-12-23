@@ -35827,6 +35827,7 @@ class Mascot:
 
         def after_up9():
             zst["rz_job"] = None
+            zst["save"] = 0.0         # 방금 저장했어도 놓은 크기는 바로 남긴다
             draw()
 
         def on_up9(_e):
