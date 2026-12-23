@@ -24,4 +24,11 @@ jobs:
       - name: 진단 실행
         run: |
           set -x
-          /tmp/venv/bin/python -X utf8 diag_mac.py parts_saga
+          /tmp/venv/bin/python -X utf8 diag_ux.py parts_saga
+
+      - name: 올리기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shots
+          path: shots
