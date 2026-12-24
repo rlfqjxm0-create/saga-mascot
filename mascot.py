@@ -27,6 +27,7 @@ import json
 import math
 import os
 import random
+import struct
 import sys
 import threading
 import time
@@ -8750,6 +8751,314 @@ class RoomNet:
                 time.sleep(0.1)
 
 
+class ClipTime:
+    """클립스튜디오 파일(.clip) 안의 누적 작업 시간을 읽는다 — 의뢰별 시간의 바탕 (지뢰 258).
+
+    - .clip 안에는 SQLite 표가 통째로 들어 있고 Canvas.CanvasWorkTime(밀리초)이 그 캔버스를
+      그린 시간이다. 2분쯤 손을 놓거나 다른 창을 보면 멈춘다. '다른 이름으로 저장'하면 이어진다.
+    - **그림 파일은 절대 안 건드린다.** 읽기 전용에, 그사이 클립스튜디오가 덮어쓰거나 지워도
+      되도록 공유를 전부 열고, 저장된 지 1분이 안 된 파일은 다음에 읽는다.
+    - **sqlite3 를 안 쓴다** — 친구들 exe·앱에는 그 모듈이 없다 (지뢰 21). 필요한 표 두 개만
+      읽는 작은 읽개(_Db)를 두었다. 필요한 쪽만 파일에서 읽어 메모리도 거의 안 쓴다.
+    - 구름에만 있는 파일(원드라이브·아이클라우드)은 안 연다 — 여는 순간 통째로 내려받는다.
+    """
+    QUIET = 60.0                 # 저장된 지 이만큼(초) 지난 파일만 읽는다
+    BATCH = 40                   # 한 바퀴에 새로 읽는 파일 수 — 처음 연결할 때 한꺼번에 안 읽는다
+    DEPTH, ENTRIES = 3, 6000     # 하위 폴더를 이만큼까지만 들어가고, 이만큼까지만 센다
+    STAGE = ("러프", "컬러", "스케치", "구도", "선화", "밑색", "완성", "보정", "최종", "연장",
+             "통합", "묘사", "작업용", "복사", "수정", "리사이징")
+
+    class _Db:
+        """SQLite 파일의 표 하나를 처음부터 끝까지 읽는다 (읽기 전용 · 색인 없음)."""
+
+        def __init__(self, f, base):
+            self.f, self.base = f, base
+            h = self._at(0, 100)
+            if h[:15] != b"SQLite format 3":
+                raise ValueError("not sqlite")
+            n = struct.unpack(">H", h[16:18])[0]
+            self.size = 65536 if n == 1 else n
+            self.use = self.size - h[20]
+            self.enc = {2: "utf-16-le", 3: "utf-16-be"}.get(struct.unpack(">I", h[56:60])[0],
+                                                           "utf-8")
+
+        def _at(self, off, n):
+            self.f.seek(self.base + off)
+            return self.f.read(n)
+
+        @staticmethod
+        def _var(b, i):
+            v = 0
+            for k in range(9):
+                c = b[i + k]
+                if k == 8:
+                    return (v << 8) | c, i + 9
+                v = (v << 7) | (c & 127)
+                if c < 128:
+                    return v, i + k + 1
+
+        def cells(self, root):
+            """(rowid, 내용 앞부분, 전체 길이, 넘친 쪽 번호) 를 차례로."""
+            todo, seen = [root], set()
+            while todo:
+                no = todo.pop()
+                if no in seen or no < 1:
+                    continue
+                seen.add(no)
+                pg = self._at((no - 1) * self.size, self.size)
+                h = 100 if no == 1 else 0
+                kind, n = pg[h], struct.unpack(">H", pg[h + 3:h + 5])[0]
+                at = h + (12 if kind == 5 else 8)
+                ptr = struct.unpack(">%dH" % n, pg[at:at + 2 * n])
+                if kind == 5:
+                    kids = [struct.unpack(">I", pg[p:p + 4])[0] for p in ptr]
+                    kids.append(struct.unpack(">I", pg[h + 8:h + 12])[0])
+                    todo.extend(reversed(kids))
+                elif kind == 13:
+                    for p in ptr:
+                        size, i = self._var(pg, p)
+                        rid, i = self._var(pg, i)
+                        top = self.use - 35
+                        here = size
+                        if size > top:
+                            low = (self.use - 12) * 32 // 255 - 23
+                            here = low + (size - low) % (self.use - 4)
+                            here = low if here > top else here
+                        over = (struct.unpack(">I", pg[i + here:i + here + 4])[0]
+                                if here < size else 0)
+                        yield rid, pg[i:i + here], size, over
+
+        def row(self, cell, want):
+            """want 번째 칸들의 값 — 없는 칸은 None. 필요한 데까지만 이어 읽는다."""
+            rid, buf, size, over = cell
+
+            def need(n):
+                nonlocal buf, over
+                while len(buf) < min(n, size) and over:
+                    pg = self._at((over - 1) * self.size, self.use)
+                    over = struct.unpack(">I", pg[:4])[0]
+                    buf += pg[4:]
+            need(9)
+            hlen, i = self._var(buf, 0)
+            need(hlen + 9)
+            at, k, last, out = hlen, 0, max(want), {}
+            while i < hlen and k <= last:
+                t, i = self._var(buf, i)
+                n = ((0, 1, 2, 3, 4, 6, 8, 8, 0, 0, 0, 0)[t] if t < 12 else (t - 12) // 2)
+                if k in want:
+                    need(at + n)
+                    b = buf[at:at + n]
+                    if t in (8, 9):
+                        v = t - 8
+                    elif 1 <= t <= 6:
+                        v = int.from_bytes(b, "big", signed=True)
+                    elif t == 7:
+                        v = struct.unpack(">d", b)[0]
+                    elif t >= 13 and t % 2:
+                        v = b.decode(self.enc, "replace")
+                    else:
+                        v = b if t >= 12 else None
+                    out[k] = v
+                at += n
+                k += 1
+            return [out.get(k9) for k9 in want]
+
+        @staticmethod
+        def names(sql):
+            """CREATE TABLE 글에서 칸 이름들."""
+            s = sql[sql.index("(") + 1:sql.rindex(")")]
+            parts, deep, cur, q = [], 0, "", ""
+            for c in s:
+                if q:
+                    q = "" if c == q else q
+                elif c in "\"'`":
+                    q = c
+                elif c == "[":
+                    q = "]"
+                elif c in "()":
+                    deep += 1 if c == "(" else -1
+                if c == "," and not deep and not q:
+                    parts.append(cur)
+                    cur = ""
+                else:
+                    cur += c
+            out = []
+            for p in parts + [cur]:
+                p = p.strip()
+                if not p:
+                    continue
+                if p[0] in "\"'`[":
+                    out.append(p[1:p.index("]" if p[0] == "[" else p[0], 1)])
+                elif p.split("(")[0].split()[0].upper() not in (
+                        "PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"):
+                    out.append(p.split()[0])
+            return out
+
+        def tables(self):
+            """{표 이름: (시작 쪽, [칸 이름])}"""
+            out = {}
+            for c in self.cells(1):
+                kind, name, root, sql = self.row(c, (0, 1, 3, 4))
+                if kind == "table" and sql and root:
+                    try:
+                        out[name] = (root, self.names(sql))
+                    except ValueError:
+                        pass
+            return out
+
+    @staticmethod
+    def _open(path):
+        if not IS_WIN:
+            return open(path, "rb")
+        import msvcrt
+        k = ctypes.WinDLL("kernel32", use_last_error=True)     # 따로 연 손잡이 (지뢰 21)
+        k.CreateFileW.restype = ctypes.c_void_p
+        k.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                                  ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                                  ctypes.c_void_p]
+        # GENERIC_READ · 읽기·쓰기·지우기를 다 허락 · OPEN_EXISTING
+        h = k.CreateFileW(path, 0x80000000, 7, None, 3, 0x80, None)
+        if h in (None, ctypes.c_void_p(-1).value):
+            raise OSError(ctypes.get_last_error(), "열 수 없음", path)
+        return os.fdopen(msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY), "rb")
+
+    @classmethod
+    def read(cls, path):
+        """(작업 시간 초, [레이어 표식]) — 시간이 안 적힌 파일이면 None."""
+        import zlib
+        with cls._open(path) as f:
+            head = f.read(24)
+            if head[:8] != b"CSFCHUNK":
+                return None
+            end = f.seek(0, 2)
+            f.seek(struct.unpack(">Q", head[16:24])[0])
+            while f.tell() + 16 <= end:
+                kind = f.read(8)
+                size = struct.unpack(">Q", f.read(8))[0]
+                if kind == b"CHNKSQLi":
+                    break
+                f.seek(size, 1)
+            else:
+                return None
+            db = cls._Db(f, f.tell())
+            tab = db.tables()
+            root, cols = tab.get("Canvas", (0, []))
+            if "CanvasWorkTime" not in cols:
+                return None
+            at = cols.index("CanvasWorkTime")
+            ms = [v for v in (db.row(c, (at,))[0] for c in db.cells(root))
+                  if isinstance(v, (int, float))]
+            if not ms:
+                return None
+            root, cols = tab.get("Layer", (0, []))
+            at = [i for i, c in enumerate(cols) if "uuid" in c.lower()]
+            ids = set()
+            if at:
+                for c in db.cells(root):
+                    v = db.row(c, (at[0],))[0]
+                    if v:
+                        ids.add(zlib.crc32(str(v).encode("utf-8")))
+            return max(ms) / 1000.0, sorted(ids)
+
+    @classmethod
+    def files(cls, folder, deep):
+        """그 폴더의 .clip 들 (DirEntry). deep 면 하위 폴더도 (DEPTH·ENTRIES 안에서)."""
+        todo, seen, out = [(folder, 0)], 0, []
+        while todo and seen < cls.ENTRIES:
+            d, lv = todo.pop(0)
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        seen += 1
+                        try:
+                            if e.name.lower().endswith(".clip"):
+                                if e.is_file():
+                                    out.append(e)
+                            elif (deep and lv < cls.DEPTH and e.name[:1] not in ".$"
+                                  and e.is_dir(follow_symlinks=False)):
+                                todo.append((e.path, lv + 1))
+                        except OSError:
+                            pass
+                        if seen >= cls.ENTRIES:
+                            break
+            except OSError:
+                pass
+        return out
+
+    @staticmethod
+    def cloud(s):
+        """구름에만 있고 이 컴퓨터에는 없는 파일인가 — 열면 통째로 내려받는다."""
+        # RECALL_ON_DATA_ACCESS · RECALL_ON_OPEN · OFFLINE / 맥 SF_DATALESS
+        return bool(getattr(s, "st_file_attributes", 0) & 0x441000
+                    or getattr(s, "st_flags", 0) & 0x40000000)
+
+    @classmethod
+    def scan(cls, dirs, cache, want, now=None):
+        """폴더들 [(경로, 하위까지)] 에서 새로 저장된 파일만 읽는다.
+        cache = {경로: [저장, 크기, 만듦, 초, [표식]]}.
+
+        want(이름, 저장 시각) 이 참인 파일만 읽는다. 지워지거나 옮겨진 파일의 기록은 남긴다 —
+        그린 시간이 파일과 같이 사라지면 안 된다. (새 cache, 바뀌었나, 남았나) 를 돌려준다."""
+        now = now or time.time()
+        out, todo = dict(cache), []
+        for d, deep in dirs:
+            for e in cls.files(d, deep):
+                try:
+                    s = e.stat()
+                    if now - s.st_mtime < cls.QUIET or not want(e.name[:-5], s.st_mtime):
+                        continue
+                    was = out.get(e.path)
+                    if not (was and was[0] == s.st_mtime and was[1] == s.st_size) and not cls.cloud(s):
+                        todo.append((s.st_mtime, e.path, s))
+                except OSError:
+                    pass
+        # 새로 저장한 것부터 — 처음 이을 때 방금 그린 그림이 뒤로 밀리면 지금 작업에 못 잇는다
+        todo.sort(key=lambda r: r[:2], reverse=True)
+        changed, more = False, len(todo) > cls.BATCH
+        for i, (_t, path, s) in enumerate(todo[:cls.BATCH]):
+            if i:
+                time.sleep(0.02)            # 그리기 루프에 틈을 준다
+            try:
+                got = cls.read(path)
+            except Exception:
+                continue                    # 저장 중이거나 잠겼다 — 다음 바퀴에 다시
+            secs, ids = got if got else (None, [])
+            out[path] = [s.st_mtime, s.st_size, min(s.st_ctime, s.st_mtime), secs, ids]
+            changed = True
+        return out, changed, more
+
+    @staticmethod
+    def total(rows):
+        """한 의뢰의 파일들 → 실제 걸린 초.
+
+        저장본마다 시간이 이어지므로 그냥 더하면 몇 배가 된다. 이어진 것끼리 한 줄로 묶어
+        줄마다 가장 큰 값만 더한다. 같은 레이어가 있으면 이어진 것이고, 없으면(합치고 다시
+        시작한 것) 시간이 늘었고 그 늘어난 만큼이 실제로 흐른 시간 안일 때만 이어진 것으로 본다."""
+        lines = []                                    # [가장 큰 초, 마지막 저장, {표식}]
+        for mt, _size, _ct, secs, ids in sorted((r for r in rows if r[3]),
+                                                key=lambda r: (r[0], r[3])):
+            ids = set(ids)
+            hit = [x for x in lines if ids & x[2]]
+            if not hit:
+                hit = [x for x in lines if x[0] <= secs and secs - x[0] <= mt - x[1] + 600]
+            if hit:
+                x = max(hit, key=lambda x: x[1])
+                x[0], x[1] = max(x[0], secs), mt
+                x[2] |= ids
+            else:
+                lines.append([secs, mt, ids])
+        return sum(x[0] for x in lines)
+
+    @classmethod
+    def group(cls, name):
+        """'엔드필드 축전 선화밑색' → '엔드필드 축전' — 같은 그림의 저장본을 묶는 이름."""
+        cut = [name.find(w) for w in cls.STAGE if name.find(w) > 1]
+        t = name[:min(cut)] if cut else name
+        while t and (t[-1].isspace() or t[-1].isdigit() or t[-1] in "_-()."):
+            t = t[:-1]
+        return t or name
+
+
 class Mascot:
     # 타이머 카드가 잘리지 않는 최소 창 폭 (카드 200 + 그림자·여백)
     CARD_MIN_W = 210
@@ -8785,6 +9094,30 @@ class Mascot:
         self._boot_step("파츠 복구 지남")
         with open(os.path.join(self.dir, "config.json"), encoding="utf-8") as fp:
             self.cfg = json.load(fp)
+        # 지금 하는 작업 (의뢰별 시간) — 카드 높이(_dl_row)가 곧바로 보므로 맨 앞에서 (지뢰 145)
+        self._jobs = None            # .jobs.json — 처음 쓸 때 읽는다
+        self._job_acc = 0.0          # 아직 안 넣은 초
+        self._job_save_at = 0.0
+        self._job_q = []             # 받아 온 의뢰 목록 (스레드 → 그리기 루프)
+        self._job_pulling = False
+        self._job_pull_at = 0.0
+        self._job_err = None
+        self._job_est_c = None       # 추정 시간 (의뢰 목록이 바뀌면 다시 센다)
+        self._job_card_c = None      # 카드 줄 글 (1초에 한 번만 센다)
+        self._job_out = None         # 마지막으로 내보낸 의뢰별 시간
+        self._clip_cost = 0.0        # 폴더를 한 번 훑는 데 드는 초
+        self._clip_found = None      # 클립 파일이 있는 폴더 후보 [(경로, 개수)] — 창을 열 때 찾는다
+        self._job_end_at = 0.0       # 작업이 끝났다고 말한 때 (다른 말이 덮지 않게)
+        self._job_sure = ("", 0.0)   # '목록에서 빼기'를 한 번 누른 (작업, 때)
+        self._job_yr = None          # 작업 시간 창에서 보고 있는 해
+        self._clip_c = None          # .clip_time.json — 클립 파일에서 읽은 작업 시간
+        self._clip_q = []            # 훑은 결과 (스레드 → 그리기 루프)
+        self._clip_busy = False
+        self._clip_at = 0.0
+        self._clip_work = 0.0        # 지난번 훑은 뒤로 지금 의뢰로 그린 초
+        self._job_win = None
+        self._job_view = ""
+        self._job_page = 0
         self._boot_step("config 읽음")
         # 글꼴은 창을 만들기 전에 등록해야 한다 (파츠에 실려 자동 배포됨)
         load_ui_font(self.dir)
@@ -9537,6 +9870,20 @@ class Mascot:
                     pass
         # 여기까지가 큰 단추 여섯 개 (직접 그리는 메뉴 · PM_TILES)
         menu.add_separator()
+        if self._job_gate():
+            # 지금 작업 — 의뢰를 고르면 시간이 거기에 쌓인다. 목록은 열 때마다 새로.
+            self._job_menu_var = tk.StringVar(master=self.root, value="1")
+            self._job_menu = tk.Menu(menu, tearoff=0, font=self._uf(9))
+            self._job_menu.config(postcommand=lambda: self._safe(
+                "job_menu", self._job_menu_fill))
+            _nj9 = self._menu_new("jobs")
+            menu.add_cascade(label="지금 작업  ●" if _nj9 else "지금 작업", menu=self._job_menu)
+            self._new_menu_idx["jobs"] = (menu.index("end"), "지금 작업")
+            if _nj9:
+                try:
+                    menu.entryconfig(menu.index("end"), foreground="#e0525c")
+                except Exception:
+                    pass
         # 상태 칩 — 지금 무엇을 하는 중인지 홈에 알린다 (요청).
         if self.cfg.get("chips"):
             sub9 = tk.Menu(menu, tearoff=0, font=self._uf(9),
@@ -12923,6 +13270,11 @@ class Mascot:
                 # 뽀모도로가 도는 동안만 뜨는 시계 배지 — 창을 연다
                 self._safe("ui_click", self._ui_click)
                 self._safe("pomo_win", self._pomo_win)
+            elif self._job_row_at(px, py):
+                # 카드 맨 아래 작업 줄 — 무엇을 그리는지 고른다
+                self._safe("ui_click", self._ui_click)
+                xr9, yr9 = self.root.winfo_rootx() + px, self.root.winfo_rooty() + py
+                self.root.after_idle(lambda: self._safe("job_popup", self._job_popup, xr9, yr9))
             elif (self.cfg.get("chips") and self._chip() == "away"
                     and not on_card and py > self.oy):
                 # 자리비움 중 빈 자리(책상)를 눌렀다 — 온라인으로 돌아온다.
@@ -13652,6 +14004,8 @@ class Mascot:
             # 연동 중이어도 저장한다 — 시간은 에이전트가 주지만
             # 획·클릭·되돌리기·거리는 캐릭터만 세기 때문이다.
             self._timer_save()
+            self._safe("job_flush", self._job_flush)
+            self._safe("job_save", self._job_save)
             if self._amb is not None:
                 try:
                     self._amb.close()      # 환경음은 창과 함께 끈다
@@ -14307,10 +14661,12 @@ class Mascot:
             self._safe("ws_ev", self._ws_event, "due",
                        str(self.dues[ref[1]].get("name") or "").strip()
                        or "마감")
-            self.dues.pop(ref[1])
+            key9 = self._cal_due_key(self.dues.pop(ref[1]))
             self._due_save()
             self._due_refresh()
-        self._say("하나 끝났네!", 3.0)
+            self._safe("job_due", self._job_due_done, key9)
+        if time.time() - self._job_end_at > 2.0:     # 작업이 끝났다는 말이 먼저다
+            self._say("하나 끝났네!", 3.0)
 
     def _due_edit(self, idx):
         ref = self._due_ref(idx)
@@ -14376,6 +14732,8 @@ class Mascot:
                 return
             item = {"name": name, "date": date}
             if edit is not None and edit < len(self.dues):
+                self._safe("job_due", self._job_due_moved,
+                           self._cal_due_key(self.dues[edit]), item)
                 self.dues[edit] = item
                 self._due_save()
                 self._due_refresh()
@@ -17480,6 +17838,7 @@ class Mascot:
         if state != "work":
             s["_run"] = 0.0
             return
+        self._safe("job", self._job_tick, dt)
         if s.get("_run", 0.0) <= 0:          # 쉬다가 다시 시작 = 새 집중 구간
             s["runs"] = int(s.get("runs", 0)) + 1
         s["_run"] = s.get("_run", 0.0) + dt
@@ -21473,24 +21832,31 @@ class Mascot:
             self._card_pill(sx + w1 + gap, cy, title, f2, cd["fill"], "w", h, 0.80)
 
     def _dl_row(self):
-        """데드라인을 걸어 둔 동안 카드 맨 아래에 붙는 한 줄의 높이 (없으면 0)."""
+        """데드라인을 걸었거나 의뢰를 골라 둔 동안 카드 맨 아래에 붙는 한 줄의 높이
+        (없으면 0)."""
         try:
-            if not self.timer_on or not self.cfg.get("deadline"):
+            if not self.timer_on:
                 return 0
-            d = self.us.get("dl")
-            if not (isinstance(d, dict) and d.get("on") and float(d.get("goal") or 0) > 0):
-                return 0
+            d = self.us.get("dl") if self.cfg.get("deadline") else None
+            if isinstance(d, dict) and d.get("on") and float(d.get("goal") or 0) > 0:
+                return CARD_JOB_H
+            return CARD_JOB_H if self._job_cur() is not None else 0
         except Exception:
             return 0
-        return CARD_JOB_H
 
     def _draw_card_job(self, x0, y1, x1, now, hole=False):
-        """카드 맨 아래 — 지금 데드라인을 건 작업 이름과 남은 시간."""
+        """카드 맨 아래 — 지금 데드라인을 건 작업 이름과 남은 시간. 데드라인이 없으면
+        고른 의뢰와 거기에 쌓인 시간."""
         c, cd = self.canvas, self.card
         st = self._dl()
         y0 = y1 - CARD_JOB_H
-        left = st["goal"] - now
-        r_txt = ("%s 남음" if left >= 0 else "%s 지남") % self._dl_fmt(left)
+        job = None if (st["on"] and self._dl_gate()) else self._job_card()
+        if job is not None:
+            name, r_txt = job
+        else:
+            left = st["goal"] - now
+            r_txt = ("%s 남음" if left >= 0 else "%s 지남") % self._dl_fmt(left)
+            name = st["name"] or "데드라인"
         if not hole:
             # 카드 테두리 안쪽에 꼭 맞는 띠 — 아래 두 모서리는 테두리의 안쪽
             # 반지름을 따라 둥글다
@@ -21514,8 +21880,11 @@ class Mascot:
         room = (x1 - x0) - 28
         f2 = self._fit(r_txt, 8, room * 0.55, True)
         w2 = self._mw(r_txt, f2)
-        name = st["name"] or "데드라인"
-        f1 = self._fit(name, 8, room - w2 - 8, True)
+        if job is not None:            # 의뢰 이름은 길다 — 줄이지 말고 뒤를 자른다
+            f1 = f2
+            name = self._bd_fit(name, f1, room - w2 - 10)
+        else:
+            f1 = self._fit(name, 8, room - w2 - 8, True)
         self._gtext(c, x0 + 14, cy + INK_DY, anchor="w", text=name, font=f1,
                     fill=cd["text"], on_glass=hole)
         self._gtext(c, x1 - 14, cy + INK_DY, anchor="e", text=r_txt, font=f2,
@@ -21642,7 +22011,8 @@ class Mascot:
                self._yt.get("playing"), self._yt_music_btns(), self._yt_trio(),
                self._amb_on_any(), self._pomo_running(), self._sw_shown(),
                self._tom_top_want(), bool(self._tm_rest), self.font_k,
-               self.us.get("goal_hours"), self._update_unread())
+               self.us.get("goal_hours"), self._update_unread(),
+               self._job_card() if self._job_gate() else None)
         im = self._card_fine_im
         live = (now < self._lv_glow + self.LV_GLOW or self._yt_busy())
         if (im is not None and sig == self._card_fine_sig and not live
@@ -25775,7 +26145,9 @@ class Mascot:
 
     # 프레임 주기 (ms). 한 프레임에 드는 값은 1.7~2.8ms 라 여유가 많다
     # (실측). 그래서 **보고 있을 때만** 촘촘하게 그린다.
-    GAP_SLEEP = 100          # 자는 중 · 전체화면에 가려짐 (10fps)
+    GAP_DEEP = 250           # 전체화면에 가려짐 · 자리를 DEEP_AFTER 넘게 비움 (4fps)
+    DEEP_AFTER = 600.0
+    GAP_SLEEP = 100          # 자는 중 (10fps)
     GAP_QUIET = 66           # 오래 자리를 비웠다 (15fps)
     GAP_NORM = 33            # 평소 (30fps)
     GAP_SMOOTH = 16          # 보고 있을 때 (60fps)
@@ -25817,8 +26189,12 @@ class Mascot:
         # 않으므로, 안 두면 맥 분기에서 UnboundLocalError 가 난다
         # (퀸시 클로드의 경고 그대로).
         smooth = False
-        if self._sleeping or self._fs_hidden:
-            gap = self.GAP_SLEEP
+        if self._fs_hidden:
+            gap = self.GAP_DEEP         # 안 보이는 그림이다
+        elif self._sleeping:
+            # 오래 비웠으면 더 낮춘다 — 느린 숨쉬기뿐이라 티가 안 난다
+            deep = quiet > self.DEEP_AFTER and self.bubble is None and self.gest is None
+            gap = self.GAP_DEEP if deep else self.GAP_SLEEP
         elif self.cfg.get("chips") and self._chip() == "away":
             # 자리비움 — 캐릭터가 통째로 숨어 볼 것이 빈 책상뿐이다.
             # 그런데도 평소처럼(커서가 곁이면 60fps 까지) 그리면, 그림
@@ -25939,7 +26315,7 @@ class Mascot:
     PM_CACHE_MAX = 160        # 아이콘·알약 그림 캐시 (지뢰 18)
     PM_ICON = {"홈": "l_home", "할 일 추가": "l_todo", "마감 추가": "l_cal",
                "뽀모도로 타이머": "l_clock", "플레이리스트": "l_note",
-               "마이 보드": "l_board", "상태 칩": "l_moon", "소품 새로고침": "l_refresh",
+               "마이 보드": "l_board", "지금 작업": "l_check", "상태 칩": "l_moon", "소품 새로고침": "l_refresh",
                "꾸미기": "l_pen", "슬라임": "slime",
                "꺼내 놓기": "slime", "환경설정": "l_gear", "업데이트 소식": "l_star",
                "타이머 초기화": "l_refresh",
@@ -26205,6 +26581,10 @@ class Mascot:
                 row["kind"] = "power"            # 작업 종료 옆의 작은 단추
             elif depth == 0 and name == "상태 칩":
                 row["hint"] = next((c9[1] for c9 in self.CHIPS if c9[0] == now_chip), "")
+            elif depth == 0 and name == "지금 작업":
+                got9 = self._job_cur()
+                t9 = got9[1]["t"] if got9 else "고르기"
+                row["hint"] = t9 if len(t9) <= 9 else t9[:8] + "…"
             key9 = chips.get(name)
             if key9 is not None and depth > 0:
                 row["icon"] = self.PM_CHIP_ICON.get(key9, "dot")
@@ -33083,7 +33463,7 @@ class Mascot:
     # 저장은 설정 "dl" 한 곳 — 시각으로 계산하므로 껐다 켜도 이어 간다 (지뢰 11).
     DL_R_MIN, DL_R_MAX, DL_R_DEF = 40, 150, 70
     DL_ASK_AGAIN = 300.0         # 응답이 없으면 이만큼 뒤에 다시 묻는다
-    DL_HIST_MAX = 60
+    DL_HIST_MAX = 300            # 부위별 평소 시간을 여기서 센다
     DL_CACHE_MAX = 4             # 시계 판 캐시 (한 쌍 4.6MB)
     DL_NAME_N = 16
 
@@ -33127,7 +33507,8 @@ class Mascot:
             ext = 0
         return {"on": bool(d.get("on")) and goal > 0,
                 "name": str(d.get("name") or "")[:self.DL_NAME_N],
-                "goal": goal, "set": f9("set"), "ext": ext, "asked": f9("asked"),
+                "goal": goal, "set": f9("set"), "plan": f9("plan"), "ext": ext,
+                "asked": f9("asked"),
                 "pos": pos, "size": size, "lock": bool(d.get("lock")),
                 "pill": bool(d.get("pill", True)), "show": bool(d.get("show", True))}
 
@@ -33135,6 +33516,7 @@ class Mascot:
         self.us["dl"] = {"on": bool(st["on"]), "name": str(st.get("name") or ""),
                          "goal": round(float(st["goal"]), 1),
                          "set": round(float(st.get("set") or 0), 1),
+                         "plan": round(float(st.get("plan") or 0), 1),
                          "ext": int(st.get("ext") or 0),
                          "asked": round(float(st.get("asked") or 0), 1),
                          "pos": (list(st["pos"]) if st.get("pos") else None),
@@ -33160,12 +33542,19 @@ class Mascot:
         """결과 한 줄 — 이름·목표·정한 때·끝낸 때·연장 횟수·초과 초. 새것이 앞."""
         now = time.time() if now is None else now
         rows = self._dl_hist()
+        more = {"plan": int(st.get("plan") or 0)}      # 처음 잡은 시간 (연장하기 전)
+        if self._job_gate():
+            self._job_flush()
+            d9 = self._job_data()
+            if d9["dlw"].get("set") == round(float(st.get("set") or 0), 1):
+                more["work"] = int(d9["dlw"].get("secs") or 0)
+            more["job"] = d9["cur"]
         rows.insert(0, {"name": st.get("name") or "", "goal": round(float(st["goal"]), 1),
                         "set": round(float(st.get("set") or 0), 1),
                         "done": round(now, 1), "ok": bool(ok),
                         "ext": int(st.get("ext") or 0),
                         "over": self._dl_over(st, now),
-                        "day": self._my_workday()})
+                        "day": self._my_workday(), **more})
         self.us["dl_hist"] = rows[:self.DL_HIST_MAX]
 
     @staticmethod
@@ -33388,10 +33777,12 @@ class Mascot:
 
     # ── 동작 ────────────────────────────────────────────────────────
     def _dl_start(self, name, goal):
+        self._safe("job_flush", self._job_flush)       # 앞 부위 몫을 먼저 넣는다
         st = self._dl()
+        now9 = time.time()
         st.update({"on": True, "name": str(name or "").strip()[:self.DL_NAME_N]
-                   or "목표", "goal": float(goal), "set": time.time(), "ext": 0,
-                   "asked": 0.0})
+                   or "목표", "goal": float(goal), "set": now9,
+                   "plan": max(0.0, float(goal) - now9), "ext": 0, "asked": 0.0})
         self._dl_save(st)
         self._feat_seen("deadline")
         self._dl_key = None
@@ -33416,8 +33807,13 @@ class Mascot:
             self.smile_until = now + 4.0
             self._safe("gest", self._gest_start, "clap", True)
             over = self._dl_over(st, now)
-            self._say("해냈다! %s" % ("제때 끝냈어!" if over <= 0 else
-                                     "%s 늦었지만 끝냈어!" % self._dl_fmt(over)), 5.0)
+            took = now - st["set"]
+            if self._job_gate() and st["plan"] >= 60 and st["ext"]:
+                self._say("해냈다! %s 잡고 %s 걸렸어" % (
+                    self._job_dur(st["plan"]), self._job_dur(took)), 6.0)
+            else:
+                self._say("해냈다! %s" % ("제때 끝냈어!" if over <= 0 else
+                                         "%s 늦었지만 끝냈어!" % self._dl_fmt(over)), 5.0)
             cols = ["#ff9ec4", "#ffd479", "#9ad7ff", "#b8e986", "#c9a7ff"]
             for _ in range(24):
                 ang = random.uniform(-2.7, -0.45)
@@ -33961,6 +34357,21 @@ class Mascot:
         got = {"cv": cv, "name": mk(), "when": mk()}
         got["when"].bind("<Return>", lambda _e: self._safe("dl_go", self._dl_go))
         got["name"].bind("<Return>", lambda _e: got["when"].focus_set())
+
+        def usual(_e=None):
+            # 이름을 치는 동안 창을 다시 그리지 않는다 — 한글 조합이 끊긴다.
+            # 글자만 지우고 새로 쓴다 (유리 테마는 글자가 그림이라 태그로는 못 바꾼다)
+            at = got.get("at")
+            try:
+                cv.delete("dl_usual")
+                t = self._dl_usual_text(got["name"].get())
+                if at and t:
+                    cv.create_text(at[0], at[1], anchor="e", font=at[2], fill=cd["deep"],
+                                   text=t, tags="dl_usual")
+            except Exception:
+                pass
+        got["name"].bind("<KeyRelease>", usual, add="+")
+        got["usual"] = usual
         self._dl_ent = got
         return got
 
@@ -34031,6 +34442,8 @@ class Mascot:
         st = self._dl()
         if a == "go":
             self._dl_go()
+        elif a == "usual":
+            self._dl_usual_fill()
         elif a == "done":
             self._dl_done(True)
         elif a == "quit":
@@ -34130,6 +34543,12 @@ class Mascot:
             fh = uf(10, 2)
             cv.create_text(xl, cy0 + u(17), anchor="w", text="무엇을 끝낼까요", font=fh,
                            fill=cd["text"])
+            if self._job_gate():
+                # 평소 걸린 시간 — 누르면 '언제까지'에 들어간다
+                ent["at"] = (xr, cy0 + u(17), uf(9, True))
+                ent["usual"]()
+                self._pomo_hits.append((xl + u(110), cy0 + u(6), xr, cy0 + u(27),
+                                        ("dl", "usual")))
             self._dl_field(cv, u, xl, cy0 + u(29), xr, cy0 + u(61), ent["name"],
                            "예) 소매 묘사", True)
             cv.create_text(xl, cy0 + u(78), anchor="w", text="언제까지", font=fh,
@@ -34214,6 +34633,11 @@ class Mascot:
             try:
                 lt = time.localtime(float(r9.get("goal") or 0))
                 ds = "%d월 %d일 %02d:%02d" % (lt.tm_mon, lt.tm_mday, lt.tm_hour, lt.tm_min)
+                took = float(r9.get("done") or 0) - float(r9.get("set") or 0)
+                if self._job_gate() and took >= 60:
+                    ds = "%d/%d · %s 걸림" % (lt.tm_mon, lt.tm_mday, self._job_dur(took))
+                    if int(r9.get("plan") or 0) >= 60:
+                        ds += " (예상 %s)" % self._job_dur(r9["plan"])
             except Exception:
                 ds = ""
             cv.create_text(xl, yy + u(8), anchor="w", text=ds, font=uf(8, True),
@@ -34221,6 +34645,1613 @@ class Mascot:
         self._gtext(cv, W / 2, y1l + u(16),
                     text="창을 닫으면 바탕화면에 시계가 나타나요", font=uf(9, True),
                     fill=cd["sub"])
+
+    # ── 지금 하는 작업 (의뢰별 시간 · config jobs) ──────────────────────────
+    # 카드에서 의뢰를 고르면 그동안 일한 시간이 그 의뢰에 쌓인다. 데드라인을 걸어
+    # 두었으면 그 이름이 곧 부위다. 의뢰 목록은 워크스페이스 백엔드에서 읽기만 한다.
+    # 저장은 `.jobs.json` 하나 — 의뢰 이름·금액이 들어 있어 커밋·공유하지 않는다.
+    #   cur   지금 고른 의뢰 번호 ("" 이면 안 고름)
+    #   since 이 기능으로 재기 시작한 작업일. 그 전날까지는 의뢰 기간의 하루 기록으로
+    #         추정한다(_job_est) — 그 뒤로는 실제로 잰 것만 센다
+    #   secs  {의뢰: {작업일: {부위: 초}}} · 의뢰를 안 고른 동안은 "-" 에 쌓인다
+    #   info  {의뢰: {t, price, start, due, stage, col, local}}
+    #   hist  {작업일: 초} — since 이전의 하루 작업 시간 (추정용)
+    #   dlw   {set, secs} — 지금 데드라인 동안 실제로 일한 시간
+    #   clips {의뢰: [그림 파일 이름의 앞부분]} · clipno 잇지 말라고 한 이름
+    #   mark  {의뢰: {s 클립 파일의 누적 초, n 파일 수, mt 마지막 저장, at 그때까지 타이머가
+    #         잰 초}} — 총 시간 = 클립 시간 + 마지막 저장 뒤에 타이머가 잰 몫 + fix
+    #   fix   {의뢰: 손으로 고친 초}
+    # 타이머는 손이 5초만 멈춰도 안 세지만 클립스튜디오는 2분을 기다린다. 구상하는 시간까지
+    # 든 클립 쪽이 견적에 맞아서, 이어진 그림 파일이 있으면 그것을 총 시간으로 쓴다.
+    JOB_NONE = "-"
+    JOB_DONE = ("납품완료", "정산완료")
+    JOB_PULL = 300.0             # 의뢰 목록을 다시 받는 간격(초)
+    JOB_IDLE = 360.0             # 손을 놓은 지 이만큼(초) 지나면 받기·훑기를 JOB_REST 로 늦춘다
+    JOB_REST = 1800.0            # (마지막 저장은 그 전에 한 번 이상 훑는다)
+    JOB_MENU_MAX = 10
+    JOB_LOOSE = 40               # 의뢰를 안 고르고 잰 시간은 이만큼의 날만 남긴다
+    JOB_COLS = ("#f2a0b5", "#f5bd86", "#b8a5ee", "#8ec9e8", "#9ad6ae", "#e6a5d6", "#a6b6f0",
+                "#d9c784")       # 직접 적은 작업의 색
+
+    def _job_gate(self):
+        return bool(self.cfg.get("jobs"))
+
+    def _job_ws(self):
+        """의뢰 목록을 주는 워크스페이스가 붙어 있나. 없으면(친구들) 직접 적거나 마감·달력에서
+        고르고, 끝난 것도 여기서 표시한다."""
+        return bool(self.cfg.get("workspace_timer"))
+
+    def _job_path(self):
+        return os.path.join(self.state_dir, ".jobs.json")
+
+    def _job_data(self):
+        d = self._jobs
+        if d is None:
+            got = _load_json(self._job_path())
+            d = got if isinstance(got, dict) else {}
+            for k in ("secs", "info", "hist", "dlw", "clips", "mark", "fix"):
+                if not isinstance(d.get(k), dict):
+                    d[k] = {}
+            if not isinstance(d.get("clipno"), list):
+                d["clipno"] = []
+            d["cur"] = str(d.get("cur") or "")
+            if not d.get("since"):
+                d["since"] = self._my_workday()
+            self._jobs = d
+        return d
+
+    def _job_save(self):
+        if self._jobs is None:
+            return
+        self._job_save_at = time.time()
+        if _load_failed(self._job_path()):
+            self._log_error("jobs_locked")      # 못 읽은 파일은 안 덮는다 (지뢰 92)
+            return
+        loose = self._jobs["secs"].get(self.JOB_NONE) or {}
+        for day in sorted(loose)[:-self.JOB_LOOSE]:
+            loose.pop(day)
+        try:
+            _save_json(self._job_path(), self._jobs)
+        except Exception:
+            self._log_error("jobs_save")
+        self._job_export()
+
+    def _job_export(self):
+        """의뢰별 시간을 워크스페이스(업무현황 탭)가 읽을 파일로 내보낸다.
+
+        셈은 여기 한 곳에서만 한다 — 저쪽이 .jobs.json 을 다시 풀면 식이 둘이 되어
+        어긋난다. {의뢰: {s 초, est 추정인가, clip 파일 수, names 그림 이름, a·b 첫·끝 저장}}"""
+        if not self._job_ws():
+            return
+        try:
+            d, rows, span = self._job_data(), {}, {}
+            for path, jid in self._clip_own().items():
+                r = self._clip_cache()[path]
+                if r[3]:
+                    a, b = span.get(jid, (r[2], r[0]))
+                    span[jid] = min(a, r[2]), max(b, r[0])
+            for jid in d["info"]:
+                s = self._job_sum(jid)
+                if s["total"] < 60:
+                    continue
+                a, b = span.get(jid, (0, 0))
+                rows[jid] = {"s": int(s["total"]), "est": s["est"] > s["total"] * 0.5,
+                             "clip": s["clip"], "names": list(d["clips"].get(jid, [])),
+                             "a": int(a), "b": int(b)}
+            if rows != self._job_out:
+                _save_json(os.path.join(self.state_dir, ".job_times.json"),
+                           {"at": int(time.time()), "rows": rows})
+                self._job_out = rows
+        except Exception:
+            self._log_error("jobs_export")
+
+    def _job_tick(self, dt):
+        """일한 시간 dt 초 — 매 프레임 오므로 모았다가 5초마다 넣는다."""
+        if not self._job_gate():
+            return
+        self._job_acc += dt
+        if self._job_acc >= 5.0:
+            self._job_flush()
+            if time.time() - self._job_save_at > 30:
+                self._job_save()
+
+    def _job_flush(self):
+        """모아 둔 시간을 지금 의뢰·부위에 넣는다. **의뢰나 데드라인을 바꾸기 전에**
+        반드시 부른다 — 안 그러면 앞 작업의 몇 초가 뒤 작업에 들어간다."""
+        n, self._job_acc = self._job_acc, 0.0
+        if n <= 0 or not self._job_gate():
+            return
+        d = self._job_data()
+        st = self._dl()
+        part = st["name"] if st["on"] else ""
+        self._job_put(d["cur"] or self.JOB_NONE, self._my_workday(), part, n)
+        self._clip_work += n if d["cur"] else 0.0
+        if st["on"]:
+            w = d["dlw"]
+            if w.get("set") != round(st["set"], 1):
+                w.clear()
+                w.update({"set": round(st["set"], 1), "secs": 0.0})
+            w["secs"] = round(float(w.get("secs") or 0) + n, 1)
+
+    def _job_put(self, jid, day, part, secs):
+        row = self._job_data()["secs"].setdefault(jid, {}).setdefault(day, {})
+        row[part] = round(max(0.0, float(row.get(part) or 0) + float(secs)), 1)
+
+    def _job_cur(self):
+        """지금 고른 의뢰 (번호, 정보) — 없으면 None."""
+        if not self._job_gate():
+            return None
+        d = self._job_data()
+        inf = d["info"].get(d["cur"]) if d["cur"] else None
+        return (d["cur"], inf) if isinstance(inf, dict) else None
+
+    @staticmethod
+    def _job_title(s):
+        """메일 제목 앞의 'Re:' 따위를 뗀 이름."""
+        t = " ".join(str(s or "").split())
+        while t[:3].lower() in ("re:", "fw:"):
+            t = t[3:].strip()
+        return t or "이름 없는 의뢰"
+
+    @staticmethod
+    def _job_dur(secs):
+        """사람이 읽는 길이 — '1시간 20분' · '35분'."""
+        m = int(round(float(secs) / 60.0))
+        if m < 60:
+            return "%d분" % m
+        return "%d시간" % (m // 60) + (" %d분" % (m % 60) if m % 60 else "")
+
+    @staticmethod
+    def _job_won(n):
+        n = int(n)
+        if n >= 100000:
+            return "{:,}만원".format(int(round(n / 10000.0)))
+        return "{:,}원".format(int(round(n / 100.0)) * 100)
+
+    def _job_live(self, inf):
+        """아직 안 끝난 의뢰인가."""
+        return not inf.get("done") and inf.get("stage") not in self.JOB_DONE
+
+    # 받아 오기 — 스레드는 받기만 하고, 담는 일은 그리기 루프에서 (지뢰 150)
+    def _job_pull(self):
+        if self._job_pulling or not self._job_ws():
+            return
+        self._job_pulling = True
+        self._job_pull_at = time.time()
+        d = self._job_data()
+        base = str(self.cfg.get("agent_api") or "http://127.0.0.1:8000/api").rstrip("/")
+        since = d["since"]
+        need = d.get("hist_to") != since
+
+        def get(path):
+            with urllib.request.urlopen(base + path, timeout=8, context=_ssl_ctx()) as fp:
+                return json.loads(fp.read().decode("utf-8"))
+
+        def run():
+            out = {}
+            try:
+                out["tasks"] = get("/tasks")
+                if need:
+                    # 한 번에 받는 줄 수에 상한이 있어 두 달씩 나눠 받는다
+                    end = self._cal_dn(*[int(x) for x in since.split("-")]) - 1
+                    hist = {}
+                    for i in range(8):
+                        b = end - i * 60
+                        a9, b9 = ("%04d-%02d-%02d" % self._cal_ymd(v) for v in (b - 59, b))
+                        for r in get("/work-timer/week?start=%s&end=%s" % (a9, b9)):
+                            hist[str(r["date"])] = int(r["total_seconds"] or 0)
+                    out["hist"], out["hist_to"] = hist, since
+            except Exception as e:
+                out["err"] = str(e)[:80]
+            self._job_q.append(out)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _job_poll(self, now):
+        while self._job_q:
+            self._job_pulling = False
+            self._job_take(self._job_q.pop(0))
+        # 자리를 비운 동안엔 새로 저장될 그림도, 바뀔 의뢰도 없다 — 거의 쉰다.
+        # 돌아오면 이미 때가 지나 있어서 그 프레임에 바로 한다.
+        rest = self.JOB_REST if idle_seconds() > self.JOB_IDLE else 0.0
+        gap = max(rest, 60.0 if self._job_err else self.JOB_PULL)
+        if not self._job_pulling and now - self._job_pull_at > gap:
+            self._job_pull()
+        while self._clip_q:
+            got = self._clip_q.pop(0)
+            if isinstance(got, list):          # 폴더 후보 (_clip_find)
+                self._clip_found = got
+                self._job_redraw()
+                continue
+            self._clip_busy = False
+            self._clip_take(got)
+        # 폴더가 커서 훑는 데 오래 걸리는 컴퓨터면 그만큼 드물게 (쓰는 시간이 0.5% 를 안 넘게)
+        if not self._clip_busy and now - self._clip_at > max(rest, self.CLIP_GAP,
+                                                             self._clip_cost * 200.0):
+            self._clip_scan()
+
+    # ── 클립 파일의 작업 시간 ────────────────────────────────────────
+    CLIP_GAP = 120.0             # 그림 폴더를 다시 훑는 간격(초) — 바뀐 파일만 읽는다
+    CLIP_NEW = 120 * 86400       # 이만큼 안에 저장된 그림만 '이을 수 있는 그림'에 뜬다
+
+    def _clip_path(self):
+        return os.path.join(self.state_dir, ".clip_time.json")
+
+    def _clip_dirs(self):
+        """[(폴더, 하위까지 보나)] — config 에 적은 것(내 도로롱)과 창에서 이은 것."""
+        mine = self.us.get("clip_dirs")
+        return ([(os.path.expanduser(x), False) for x in self.cfg.get("clip_dirs") or []]
+                + [(str(x), True) for x in (mine if isinstance(mine, list) else [])])
+
+    def _clip_mod(self):
+        return ClipTime
+
+    def _clip_cache(self):
+        if self._clip_c is None:
+            got = _load_json(self._clip_path())
+            self._clip_c = got if isinstance(got, dict) else {}
+        return self._clip_c
+
+    def _clip_scan(self):
+        """그림 폴더를 뒤에서 훑는다 — 읽기만 한다."""
+        self._clip_at = time.time()
+        C, dirs = self._clip_mod(), self._clip_dirs()
+        if C is None or not dirs:
+            return
+        cache = dict(self._clip_cache())
+        pre = [p for v in self._job_data()["clips"].values() for p in v]
+        old = time.time() - self.CLIP_NEW
+        self._clip_busy = True
+
+        def want(name, mt):
+            return mt > old or any(name.startswith(p) for p in pre)
+
+        def run():
+            out, t0 = None, time.perf_counter()
+            try:
+                out = C.scan(dirs, cache, want)
+                if not out[1]:              # 새로 읽은 것이 없을 때의 값이 '늘 드는 값'이다
+                    self._clip_cost = time.perf_counter() - t0
+            except Exception:
+                pass
+            self._clip_q.append(out)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _clip_take(self, out):
+        """훑은 결과를 담고, 방금 저장된 그림이 지금 의뢰 것이면 이어 준다."""
+        work, self._clip_work = self._clip_work, 0.0
+        if out is None:
+            return
+        cache, changed, more = out
+        if more and changed:               # 처음 이었다 — 남은 파일을 이어서 읽는다
+            self._clip_at = 0.0
+        was = self._clip_cache()
+        fresh = [p for p, r in cache.items() if r[3] and (p not in was or was[p][0] != r[0])]
+        self._clip_c = cache
+        if changed and not _load_failed(self._clip_path()):
+            try:
+                _save_json(self._clip_path(), cache)
+            except Exception:
+                self._log_error("clip_save")
+        d = self._job_data()
+        if d["cur"] and work >= 60:
+            own = self._clip_own()
+            now = time.time()
+            for p in sorted(fresh, key=lambda p: cache[p][0]):
+                g = self._clip_mod().group(os.path.basename(p)[:-5])
+                if p in own or g in d["clipno"] or now - cache[p][0] > 1800:
+                    continue
+                jid = d["cur"]
+                self._clip_link(jid, g)
+                self._say("'%s' 그림을 이 의뢰에 이어 둘게!" % g[:14], 12.0, btn="그건 아니야",
+                          act=lambda j=jid, g9=g: self._clip_link(j, g9, False, True))
+                break
+        if self._clip_marks():
+            self._job_save()
+            self._job_redraw()
+        else:
+            self._job_export()
+
+    def _clip_own(self):
+        """{그림 파일: 의뢰} — 이름 앞부분이 맞고 의뢰 기간에서 크게 안 벗어난 것.
+
+        같은 분이 다시 맡기면 파일 이름이 비슷하다. 시작 270일 전 ~ 마감 60일 뒤 밖은
+        다른 의뢰로 본다 (진행 중이면 뒤쪽은 안 막는다)."""
+        d = self._job_data()
+
+        def at(s):
+            try:
+                return time.mktime(time.strptime(s, "%Y-%m-%d"))
+            except (ValueError, TypeError, OverflowError):
+                return None
+        rules = []
+        for jid, pre in d["clips"].items():
+            inf = d["info"].get(jid) or {}
+            a, b = at(inf.get("start")) or at(inf.get("due")), at(inf.get("due"))
+            lo = min(a, time.time()) - 270 * 86400 if a else 0
+            hi = b + 60 * 86400 if b and not self._job_live(inf) else float("inf")
+            # 이름이 같으면 끝난 의뢰가 먼저 — 새 의뢰가 지난 의뢰의 파일을 가져가지 않게
+            rules += [(-len(p), self._job_live(inf), jid, p, lo, hi) for p in pre]
+        rules.sort(key=lambda r: r[:2])
+        out = {}
+        for path, r in self._clip_cache().items():
+            nm = os.path.basename(path)
+            for _n, _live, jid, p, lo, hi in rules:
+                if nm.startswith(p) and lo <= r[0] <= hi:
+                    out[path] = jid
+                    break
+        return out
+
+    def _clip_marks(self):
+        """의뢰마다 클립 시간을 다시 센다 — 새로 저장됐으면 그 뒤 몫을 0부터. 바뀌었나."""
+        C = self._clip_mod()
+        if C is None or not self._clip_cache():   # 아직 안 읽었다 — 저장해 둔 값을 지킨다
+            return False
+        d, rows = self._job_data(), {}
+        for path, jid in self._clip_own().items():
+            r = self._clip_cache()[path]
+            if r[3]:
+                rows.setdefault(jid, []).append(r)
+        new = {}
+        for jid, rr in rows.items():
+            m = {"s": round(C.total(rr), 1), "n": len(rr), "mt": max(r[0] for r in rr)}
+            old = d["mark"].get(jid) or {}
+            same = old.get("s") == m["s"] and old.get("mt") == m["mt"]
+            m["at"] = old["at"] if same else round(self._job_tracked(jid), 1)
+            new[jid] = m
+        changed = new != d["mark"]
+        d["mark"] = new
+        self._job_card_c = None
+        return changed
+
+    def _clip_link(self, jid, name, on=True, never=False):
+        """그림 이름(앞부분)을 의뢰에 잇거나 뗀다. never 면 저절로 다시 안 잇는다."""
+        d = self._job_data()
+        for j in list(d["clips"]):
+            if name in d["clips"][j] and (on or j == jid):
+                # 끝난 의뢰의 같은 이름은 둔다 — 같은 분의 지난 의뢰일 수 있다
+                if j == jid or self._job_live(d["info"].get(j) or {}):
+                    d["clips"][j].remove(name)
+            if not d["clips"][j]:
+                d["clips"].pop(j)
+        if on:
+            d["clips"].setdefault(jid, []).append(name)
+        d["clipno"] = [x for x in d["clipno"] if x != name] + ([name] if never else [])
+        self._clip_marks()
+        self._clip_at = 0.0              # 새 이름의 옛 파일도 읽게 곧 다시 훑는다
+        self._job_save()
+        self._job_redraw()
+
+    def _clip_popup(self, jid):
+        """이 의뢰의 그림 고르기 — 이어진 것(✓)과 최근에 저장한 그림들."""
+        C = self._clip_mod()
+        d, own, mine, free = self._job_data(), self._clip_own(), {}, {}
+        for path, r in self._clip_cache().items():
+            nm = os.path.basename(path)[:-5]
+            # 뗀 적이 있는 이름은 오래됐어도 보인다 — 잘못 뗐을 때 되돌릴 길
+            if own.get(path) == jid or (path not in own and r[3] and (
+                    r[0] > time.time() - self.CLIP_NEW
+                    or any(nm.startswith(x) for x in d["clipno"]))):
+                to = mine if own.get(path) == jid else free
+                g = C.group(nm)
+                if to is mine:
+                    g = max((p for p in d["clips"].get(jid, []) if nm.startswith(p)),
+                            key=len, default=g)
+                to[g] = max(to.get(g, 0), r[0])
+        for p in d["clips"].get(jid, []):
+            mine.setdefault(p, 0)
+        items = [("이 의뢰의 그림 파일", None)]
+        for g in sorted(mine, key=lambda g: -mine[g]):
+            items.append(("✓  " + g[:24], lambda g9=g: self._safe(
+                "clip_link", self._clip_link, jid, g9, False, True)))
+        if free:
+            items.append(("최근에 저장한 그림", None))
+        for g in sorted(free, key=lambda g: -free[g])[:10]:
+            items.append((g[:24], lambda g9=g: self._safe("clip_link", self._clip_link, jid, g9)))
+        if len(items) == 1:
+            items.append(("아직 읽은 그림이 없어요", None))
+        self._strip_popup(items, self.root.winfo_pointerx(), self.root.winfo_pointery())
+
+    def _job_take(self, out):
+        self._job_err = out.get("err")
+        d = self._job_data()
+        if isinstance(out.get("hist"), dict):
+            d["hist"], d["hist_to"] = out["hist"], out["hist_to"]
+        rows = out.get("tasks")
+        if not isinstance(rows, list):
+            return
+        old, new, ended = d["info"], {}, []
+        for r in rows:
+            try:
+                jid = str(r["id"])
+                inf = {"t": self._job_title(r.get("mail_subject")),
+                       "price": int(float(r.get("price") or 0)),
+                       "start": str(r.get("start_date") or "")[:10],
+                       "due": str(r.get("deadline") or "")[:10],
+                       "stage": str(r.get("stage") or ""), "col": str(r.get("color") or ""),
+                       "done": bool(r.get("done"))}
+            except Exception:
+                continue
+            was = old.get(jid)
+            if isinstance(was, dict) and self._job_live(was) and not self._job_live(inf):
+                ended.append(jid)
+            new[jid] = inf
+        for jid, inf in old.items():       # 직접 적은 것 · 지워졌지만 시간이 있는 것
+            if jid not in new and (inf.get("local") or d["secs"].get(jid)
+                                   or jid == d["cur"]):
+                new[jid] = inf
+        changed = new != old
+        d["info"] = new
+        self._job_est_c = None
+        if d["clips"] and self._clip_marks():   # 마감·단계가 바뀌면 파일 범위도 바뀐다
+            changed = True
+        if changed or out.get("hist") is not None:
+            self._job_save()
+        for jid in ended:
+            self._job_ended(jid)
+
+    def _job_ended(self, jid):
+        """끝난 것으로 바뀌었다 (워크스페이스의 납품·정산, 또는 여기서 '끝냈어요') —
+        고른 의뢰면 풀고, 리포트를 권한다."""
+        d = self._job_data()
+        if d["cur"] == jid:
+            self._job_set("", quiet=True)
+        s = self._job_sum(jid)
+        if s["total"] >= 600:
+            nm = d["info"][jid]["t"]
+            nm = nm if len(nm) <= 14 else nm[:13] + "…"
+            self._job_end_at = time.time()
+            self._say("'%s' 끝났네, 고생했어! 모두 %s 걸렸어" % (nm, self._job_dur(s["total"])),
+                      15.0, big=True, btn="리포트 보기", act=lambda: self._job_open(jid))
+
+    # ── 고르기 ──────────────────────────────────────────────────────
+    def _job_set(self, jid, quiet=False):
+        d = self._job_data()
+        jid = str(jid or "")
+        if jid and jid not in d["info"]:
+            return
+        self._job_flush()
+        d["cur"] = jid
+        self._job_save()
+        self._safe("relayout", self._relayout_card)
+        self._job_redraw()
+        if quiet:
+            return
+        if not jid:
+            self._say("의뢰 없이 잴게", 3.0)
+            return
+        # 고르는 걸 잊고 먼저 그린 시간 — 물어보고 옮긴다
+        loose = sum((d["secs"].get(self.JOB_NONE) or {}).get(self._my_workday(), {}).values())
+        if loose >= 600:
+            self._say("이 의뢰에 쌓을게! 오늘 먼저 그린 %s도 넣을까?" % self._job_dur(loose),
+                      12.0, btn="넣어 줘", act=lambda: self._job_claim(jid))
+        else:
+            self._say("이제부터 이 의뢰에 시간이 쌓여!", 4.0)
+
+    def _job_claim(self, jid):
+        """의뢰를 안 고르고 잰 오늘 시간을 이 의뢰로 옮긴다."""
+        d = self._job_data()
+        day = self._my_workday()
+        got = (d["secs"].get(self.JOB_NONE) or {}).pop(day, None) or {}
+        for part, n in got.items():
+            self._job_put(jid, day, part, n)
+        self._job_save()
+        self._job_redraw()
+        if got:
+            self._say("%s 넣었어!" % self._job_dur(sum(got.values())), 3.0)
+
+    def _job_new(self, inf):
+        """작업 하나를 목록에 넣고 번호를 돌려준다."""
+        d = self._job_data()
+        jid = "local%d" % int(time.time() * 1000)
+        while jid in d["info"]:
+            jid += "x"
+        row = {"t": "", "price": 0, "start": "", "due": "", "stage": "", "col": "",
+               "done": False, "local": True}
+        row.update(inf)
+        n = sum(1 for i in d["info"].values() if i.get("local"))
+        row["col"] = row["col"] or self.JOB_COLS[n % len(self.JOB_COLS)]
+        d["info"][jid] = row
+        return jid
+
+    def _job_add_local(self):
+        """목록에 없는 작업을 직접 적는다 — 이름만 있어도 되고, 금액·마감은 골라서."""
+        self._job_edit(None)
+
+    def _job_edit(self, jid):
+        """직접 적은 작업을 적거나 고치는 작은 창."""
+        d = self._job_data()
+        inf = dict(d["info"].get(jid) or {})
+        W, H = 440, 336
+        win, cv, st = self._bd_dlg("작업 고치기" if inf else "새 작업", W, H)
+        pal, f, x0, x1 = st["pal"], self._bf(9, True), 24, W - 24
+        st["head"]()
+        cv.create_text(x0, 66, text="이름", font=f, fill=pal["sub"], anchor="w")
+        nm = st["field"](x0, 82, x1, 46, inf.get("t") or "")
+        mid = (x0 + x1) / 2.0
+        cv.create_text(x0, 152, text="금액 (없어도 돼요)", font=f, fill=pal["sub"], anchor="w")
+        won = st["field"](x0, 168, mid - 5, 46,
+                          "{:,}".format(inf["price"]) if inf.get("price") else "")
+        cv.create_text(mid + 5, 152, text="마감 (없어도 돼요)", font=f, fill=pal["sub"], anchor="w")
+        due = st["field"](mid + 5, 168, x1, 46, inf.get("due") or "")
+        msg = cv.create_text(x0, 236, anchor="w", font=f, fill=pal["sub"],
+                             text="금액은 30만, 마감은 12/31처럼 적어도 돼요")
+
+        def bad(t, ent):
+            cv.itemconfigure(msg, text=t, fill=self.CAL_DUE)
+            ent.focus_set()
+
+        def ok(_e=None):
+            t, p9, d9 = nm.get().strip(), won.get().strip(), due.get().strip()
+            if not t:
+                bad("이름을 적어 주세요", nm)
+                return "break"
+            price = 0 if p9 in ("", "0") else self._lg_amt(p9)
+            if price is None:
+                bad("금액은 300000이나 30만처럼 적어 주세요", won)
+                return "break"
+            day = self._due_parse(d9) if d9 else ""
+            if d9 and not day:
+                bad("마감은 12/31이나 2026-12-31처럼 적어 주세요", due)
+                return "break"
+            st["close"]()
+            row = {"t": self._job_title(t)[:60], "price": price, "due": day}
+            if inf and jid in d["info"]:
+                d["info"][jid].update(row)
+                self._job_card_c = None
+                self._clip_marks()
+                self._job_save()
+                self._job_redraw()
+            else:
+                self._job_set(self._job_new(dict(row, start=self._my_workday())))
+            return "break"
+        for e in (nm, won, due):
+            e.bind("<Return>", ok)
+        x = st["button"](x1, H - 41, "저장" if inf else "이 작업 시작", ok, "ink")
+        st["button"](x - 8, H - 41, "취소", st["close"], "fill")
+        st["place"]()
+        try:
+            nm.focus_force()
+            nm.icursor("end")
+        except Exception:
+            pass
+        self._job_edit_w = {"win": win, "st": st, "name": nm, "price": won, "due": due, "ok": ok,
+                            "msg": lambda: cv.itemcget(msg, "text")}
+
+    # 마감·달력에서 고르기 (워크스페이스가 없는 친구들) — 고른 뒤에는 저쪽을 따라간다
+    def _job_from_ev(self, ev):
+        return {"t": self._job_title(ev.get("name"))[:60], "price": self._cal_amt(ev),
+                "start": str(ev.get("s") or ""), "due": str(ev.get("e") or ev.get("s") or ""),
+                "col": str(self._cal_cat(ev.get("cat")).get("col") or ""),
+                "done": bool(ev.get("done")), "src": "ev:%s" % ev.get("id")}
+
+    def _job_cands(self):
+        """아직 작업으로 안 고른 마감·일정 — 마감이 가까운 것부터 여섯."""
+        if self._job_ws():
+            return []                    # 워크스페이스가 의뢰 목록을 준다
+        d = self._job_data()
+        used = set(str(i.get("src") or "") for i in d["info"].values())
+        names = set(i["t"] for i in d["info"].values() if self._job_live(i))
+        rows = []
+        if self._board_on():
+            td = self._cal_today()
+            for e in self._cal_events():
+                if not e["ro"] and not e["done"] and e["e"] >= td - self.CAL_PIN_PAST:
+                    ev = self._cal_raw(e["id"])
+                    if ev is not None:
+                        rows.append(self._job_from_ev(ev))
+        for d9 in self.dues:
+            rows.append({"t": self._job_title(d9.get("name"))[:60],
+                         "due": str(d9.get("date") or ""), "src": "due:" + self._cal_due_key(d9)})
+        rows = [r for r in rows if r["src"] not in used and r["t"] not in names]
+        return sorted(rows, key=lambda r: r.get("due") or "9999")[:6]
+
+    def _job_pick(self, inf):
+        """마감·일정을 작업으로 고른다."""
+        self._job_set(self._job_new(dict({"start": self._my_workday()}, **inf)))
+
+    def _job_sync(self):
+        """달력이 바뀌었다 — 거기서 고른 작업의 이름·날짜·금액·끝냄을 맞춘다."""
+        d, ended, changed = self._jobs, [], False
+        if d is None or not self._job_gate():
+            return
+        for jid, inf in list(d["info"].items()):
+            src = str(inf.get("src") or "")
+            if src[:3] != "ev:":
+                continue
+            ev = self._cal_raw(src[3:])
+            if ev is None:               # 일정을 지웠다 — 잰 시간은 남긴다
+                inf.pop("src")
+                changed = True
+                continue
+            new, was = self._job_from_ev(ev), dict(inf)
+            if not new["price"]:
+                new.pop("price")         # 여기서만 적은 금액은 지키기
+            inf.update(new)
+            changed = changed or inf != was
+            if inf["done"] and not was.get("done"):
+                ended.append(jid)
+        if changed:
+            self._job_card_c = None
+            self._job_save()
+            self._job_redraw()
+        for jid in ended:
+            self._job_ended(jid)
+
+    def _job_due(self, key):
+        """그 마감에서 고른 작업 번호 — 없으면 ""."""
+        for jid, inf in (self._jobs or {"info": {}})["info"].items():
+            if inf.get("src") == "due:" + key:
+                return jid
+        return ""
+
+    def _job_due_done(self, key):
+        jid = self._job_due(key)
+        if jid:
+            self._jobs["info"][jid].pop("src")
+            self._job_finish(jid)
+
+    def _job_due_moved(self, key, item):
+        jid = self._job_due(key)
+        if jid:
+            self._jobs["info"][jid].update(
+                t=self._job_title(item["name"])[:60], due=item["date"],
+                src="due:" + self._cal_due_key(item))
+            self._job_card_c = None
+            self._job_save()
+
+    def _job_due_event(self, key, eid):
+        jid = self._job_due(key)
+        if jid:
+            self._jobs["info"][jid]["src"] = "ev:%s" % eid
+
+    def _job_finish(self, jid, on=True):
+        """직접 적은 작업을 끝낸다 / 다시 연다. 마감·달력에서 고른 것이면 저쪽도 같이."""
+        d = self._job_data()
+        inf = d["info"].get(jid)
+        if inf is None or bool(inf.get("done")) == on:
+            return
+        self._job_flush()
+        kind, _s, key = str(inf.get("src") or "").partition(":")
+        if kind == "ev" and self._cal_raw(key) is not None:
+            if on:
+                self._cal_pin_done(key, -1)       # 저장하며 _job_sync 가 끝낸다
+            else:
+                self._cal_raw(key)["done"] = False
+                self._cal_save()
+            return
+        inf["done"] = on
+        if on and not inf.get("due"):
+            inf["due"] = self._my_workday()       # 어느 해의 작업인지 남긴다
+        self._job_save()
+        if on:
+            i = self._cal_due_idx(key) if kind == "due" else None
+            inf.pop("src", None)
+            if i is not None:
+                self._safe("ws_ev", self._ws_event, "due", inf["t"])
+                self.dues.pop(i)
+                self._due_save()
+                self._due_refresh()
+            self._job_ended(jid)
+        self._job_redraw()
+
+    def _job_order(self, live=True):
+        """고를 의뢰들 — 지금 것, 기간이 시작된 것, 마감이 가까운 것 차례."""
+        d = self._job_data()
+        today = self._my_workday()
+        rows = [(k, v) for k, v in d["info"].items() if self._job_live(v) == live]
+        far = "9999-99-99"
+        if live:
+            rows.sort(key=lambda r: (r[0] != d["cur"], not r[1].get("local"),
+                                     r[1].get("stage") == "협의중",
+                                     not (r[1].get("start") and r[1]["start"] <= today),
+                                     r[1].get("due") or far, r[1].get("start") or far))
+        else:
+            rows.sort(key=lambda r: r[1].get("due") or r[1].get("start") or "", reverse=True)
+        return rows
+
+    def _job_items(self):
+        """메뉴에 넣을 (글, 할 일, 고른 것인가) — 우클릭 하위 메뉴와 카드 메뉴가 같이 쓴다."""
+        cur = self._job_data()["cur"]
+        out = []
+        for jid, inf in self._job_order()[:self.JOB_MENU_MAX]:
+            t = inf["t"] if len(inf["t"]) <= 20 else inf["t"][:19] + "…"
+            left = self._due_left(inf["due"]) if inf.get("due") else None
+            if left is not None:
+                t += "  ·  " + self._due_text(left)
+            out.append((t, lambda j=jid: self._safe("job_set", self._job_set, j), jid == cur))
+        if cur:
+            out.append(("의뢰 없이 재기", lambda: self._safe("job_set", self._job_set, ""), False))
+        more = self._job_cands()
+        if more:
+            out.append(("-", None, False))
+        for inf in more:
+            t = inf["t"] if len(inf["t"]) <= 18 else inf["t"][:17] + "…"
+            left = self._due_left(inf["due"]) if inf.get("due") else None
+            out.append(("+ " + t + ("  ·  " + self._due_text(left) if left is not None else ""),
+                        lambda i9=inf: self._safe("job_pick", self._job_pick, i9), False))
+        out.append(("-", None, False))
+        out.append(("직접 적기…", lambda: self._safe("job_local", self._job_add_local), False))
+        out.append(("작업 시간 보기", lambda: self._safe("job_open", self._job_open), False))
+        return out
+
+    def _job_menu_fill(self):
+        """우클릭 메뉴의 '지금 작업' — 열 때마다 새로 채운다."""
+        self._safe("menu_seen", self._menu_seen, "jobs")
+        m9 = self._job_menu
+        m9.delete(0, "end")
+        self._job_menu_var.set("1")
+        for lab, fn, on in self._job_items():
+            if lab == "-":
+                m9.add_separator()
+            elif on:
+                m9.add_radiobutton(label=lab, value="1", variable=self._job_menu_var, command=fn)
+            else:
+                m9.add_command(label=lab, command=fn)
+        self._menu_tick_wrap(m9)
+
+    def _job_popup(self, xr, yr):
+        """카드 아래 줄을 눌렀을 때 — 같은 목록을 그 자리에."""
+        items = [("무엇을 그리고 있나요", None)]
+        for lab, fn, on in self._job_items():
+            items.append((("✓  " + lab) if on else lab, fn if lab != "-" else None))
+        self._strip_popup(items, xr, yr)
+
+    def _job_row_at(self, px, py):
+        """카드 맨 아래 작업 줄 위인가."""
+        if not self._job_gate() or not self._dl_row():
+            return False
+        g = self._card_geom()
+        return g["x0"] <= px <= g["x1"] and g["y1"] - CARD_JOB_H <= py <= g["y1"]
+
+    def _job_card(self):
+        """카드 맨 아래 줄에 쓸 (이름, 오른쪽 글) — 고른 의뢰가 없으면 None."""
+        got = self._job_cur()
+        if got is None:
+            return None
+        c, key = self._job_card_c, (got[0], int(time.time()))
+        if c is None or c[0] != key:
+            n = self._job_sum(got[0])["total"]
+            # 줄이 좁다 — 이름이 더 보이게 시간은 짧게 (35분 · 5.3시간 · 41시간)
+            t9 = (self._job_dur(n) if n < 3570 else
+                  ("%.1f시간" if n < 35640 else "%.0f시간") % (n / 3600.0))
+            c = self._job_card_c = (key, (got[1]["t"], t9))
+        return c[1]
+
+    # ── 셈 ──────────────────────────────────────────────────────────
+    def _job_est(self):
+        """{의뢰: {작업일: 초}} — 재기 시작하기 전의 추정.
+
+        의뢰 기간(시작일~마감일)의 하루 작업 시간을 그 의뢰 몫으로 본다. 기간이
+        겹친 날은 똑같이 나눈다. 협의 중인 의뢰는 아직 그리지 않으니 뺀다."""
+        if self._job_est_c is not None:
+            return self._job_est_c
+        d = self._job_data()
+        hist, since = d["hist"], d["since"]
+        on = {}
+        for jid, inf in d["info"].items():
+            a, b = inf.get("start"), inf.get("due")
+            if not a or inf.get("local") or inf.get("stage") == "협의중":
+                continue
+            if not b and not self._job_live(inf):
+                continue                       # 끝난 날을 모른다
+            for day in hist:
+                if a <= day <= (b or since) and day < since:
+                    on.setdefault(day, []).append(jid)
+        out = {}
+        for day, ids in on.items():
+            for jid in ids:
+                out.setdefault(jid, {})[day] = hist[day] / float(len(ids))
+        self._job_est_c = out
+        return out
+
+    def _job_tracked(self, jid):
+        """타이머가 이 의뢰로 잰 초 (추정 빼고)."""
+        return float(sum(sum(r.values())
+                         for r in (self._job_data()["secs"].get(jid) or {}).values()))
+
+    def _job_sum(self, jid):
+        """의뢰 하나의 합계 — total·est(그중 추정)·days{작업일: 초}·parts{부위: 초}·
+        clip(이어진 그림 파일 수, 0 이면 타이머 값)."""
+        days = dict(self._job_est().get(jid) or {})
+        est = sum(days.values())
+        parts = {}
+        for day, row in (self._job_data()["secs"].get(jid) or {}).items():
+            for part, n in row.items():
+                days[day] = days.get(day, 0.0) + n
+                parts[part] = parts.get(part, 0.0) + n
+        total, d = sum(days.values()), self._job_data()
+        m = d["mark"].get(jid)
+        if m:
+            total = m["s"] + max(0.0, sum(parts.values()) - m["at"])
+            est = 0.0
+        total = max(0.0, total + float(d["fix"].get(jid) or 0))
+        return {"total": total, "est": est, "days": days, "parts": parts,
+                "clip": m["n"] if m else 0}
+
+    def _job_rate(self, near=0):
+        """끝난 의뢰들의 시간당 금액 — (평균, 건수, 의뢰 하나 평균 초, 클립 기준인가) / None.
+
+        클립 파일로 잰 의뢰가 있으면 그것만 본다 — 추정한 시간을 섞으면 두 배까지 부푼다.
+        near 를 주면 금액이 비슷한(1/3~3배) 의뢰만 (셋이 안 되면 전부)."""
+        rows = []
+        for jid, inf in self._job_order(live=False):
+            s = self._job_sum(jid)
+            if inf.get("price") and s["total"] >= 1800:
+                rows.append((inf["price"], s["total"], bool(s["clip"])))
+        clip = any(r[2] for r in rows)
+        if clip:
+            rows = [r for r in rows if r[2]]
+        if near:
+            pick = [r for r in rows if near / 3.0 <= r[0] <= near * 3.0]
+            rows = pick if len(pick) >= 3 else rows
+        if not rows:
+            return None
+        won, secs, n = sum(r[0] for r in rows), sum(r[1] for r in rows), len(rows)
+        return won / (secs / 3600.0), n, secs / n, clip
+
+    # ── 부위별 평소 시간 (데드라인 기록에서) ────────────────────────
+    @staticmethod
+    def _dl_norm(name):
+        """'머리카락 전체 묘사' 와 '머리카락' 을 같은 부위로 본다."""
+        t = "".join(str(name or "").split())
+        for w in ("전체", "묘사"):
+            if t != w:
+                t = t.replace(w, "")
+        return t
+
+    def _dl_usual(self, name):
+        """이 부위를 평소 얼마나 걸려 끝냈나 — (초, 횟수, 비슷한 이름 또는 "") / None.
+
+        끝낸 기록의 '정한 때 ~ 끝낸 때'의 가운데값이다. 같은 이름이 없으면 이름이
+        겹치는 것(소매 ↔ 흰 소매)에서 찾고, 그때는 무엇을 보고 말하는지 같이 알린다."""
+        key = self._dl_norm(name)
+        if not key:
+            return None
+        same, near = [], []
+        for r in self._dl_hist():
+            try:
+                n = float(r["done"]) - float(r["set"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not r.get("ok") or not 300 <= n <= 12 * 3600:
+                continue
+            k = self._dl_norm(r.get("name"))
+            if k == key:
+                same.append((n, ""))
+            elif min(len(k), len(key)) >= 2 and (k in key or key in k):
+                near.append((n, str(r.get("name") or "")))
+        got = same or near
+        if not got:
+            return None
+        v = sorted(x[0] for x in got)
+        m = len(v) // 2
+        mid = v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2.0
+        return mid, len(v), got[0][1]
+
+    def _dl_usual_text(self, name):
+        got = self._dl_usual(name) if self._job_gate() else None
+        if got is None:
+            return ""
+        t = "평소 %s · %d번" % (self._job_dur(got[0]), got[1])
+        return ("비슷한 '%s' %s" % (got[2][:8], self._job_dur(got[0]))) if got[2] else t
+
+    def _dl_usual_fill(self):
+        """'평소 …' 를 누르면 그 시간을 '언제까지' 칸에 넣는다 (5분 단위로 올림)."""
+        ent = getattr(self, "_dl_ent", None)
+        got = self._dl_usual(ent["name"].get()) if ent else None
+        if got is None:
+            return
+        m = int(math.ceil(got[0] / 300.0)) * 5
+        ent["when"].delete(0, "end")
+        ent["when"].insert(0, self._job_dur(m * 60))
+
+    # ── 작업 시간 창 ────────────────────────────────────────────────
+    # 워크스페이스 업무현황의 '작업 시간' 카드와 같은 모양·같은 셈 — 의뢰 색 막대, 시급 순위,
+    # 연도별, 일러스트/커미션 나누기 (섞으면 평균 시급이 뜻을 잃는다).
+    JOB_W, JOB_H, JOB_ROW = 580, 776, 38
+    JOB_BIG = 1000000            # 이 금액(원)부터 '일러스트', 그 아래는 '커미션'
+
+    def _job_redraw(self):
+        st = self._job_win
+        if st is not None and not st["closed"]:
+            self._safe("job_draw", self._job_draw)
+
+    def _job_open(self, jid=None):
+        """작업 시간 창 — jid 를 주면 그 의뢰의 리포트부터."""
+        self._safe("feat_seen", self._feat_seen, "jobs")
+        self._job_flush()
+        self._job_view = str(jid or "")
+        st = self._job_win
+        if st is not None and not st["closed"]:
+            try:
+                st["win"].deiconify()
+                st["win"].lift()
+            except Exception:
+                pass
+            self._job_draw()
+            return
+        # 작은 화면이면 창을 줄인다 — 줄 수는 높이에서 저절로 정해진다
+        H = max(620, min(self.JOB_H, self.root.winfo_screenheight() - 90))
+        win, cv, st = self._bd_dlg("작업 시간", self.JOB_W, H)
+        st["win"], st["cv"] = win, cv
+        self._job_win = st
+        self._job_page = 0
+        self._job_yr = None
+        self._job_draw()
+        st["place"]()
+        self._job_pull()
+        self._safe("clip_find", self._clip_find)
+
+    def _job_draw(self):
+        st = self._job_win
+        st["clear"]()
+        if self._job_view and self._job_view in self._job_data()["info"]:
+            self._job_draw_one(st, self._job_view)
+        else:
+            self._job_view = ""
+            self._job_draw_list(st)
+
+    def _job_goto(self, jid="", page=None):
+        self._job_view = jid
+        if page is not None:
+            self._job_page = page
+        self._job_redraw()
+
+    def _job_opt(self, key, val):
+        """창의 작은 설정 — 보기(job_by)·크기(job_size)를 기억한다."""
+        self.us[key] = val
+        self._safe("settings", self._save_settings)
+        self._job_goto("", 0)
+
+    def _job_year(self, y):
+        self._job_yr = y
+        self._job_goto("", 0)
+
+    # ── 색 ──
+    @staticmethod
+    def _job_hex(c):
+        """'#rrggbb' 나 'hsl(139, 65%, 52%)' → '#rrggbb'. 못 읽으면 ""."""
+        c = str(c or "").strip()
+        if len(c) == 7 and c.startswith("#"):
+            return c
+        if c.startswith("hsl("):
+            try:
+                h, sat, li = (float(v.strip().rstrip("%")) for v in c[4:].rstrip(")").split(",")[:3])
+            except ValueError:
+                return ""
+            a = sat / 100.0 * min(li / 100.0, 1 - li / 100.0)
+
+            def f(n):
+                k = (n + h / 30.0) % 12
+                return int(round(255 * (li / 100.0 - a * max(-1, min(k - 3, 9 - k, 1)))))
+            return "#%02x%02x%02x" % (f(0), f(8), f(4))
+        return ""
+
+    def _job_tint(self, inf, pal):
+        """의뢰 색 한 벌 {bar, dot, wash, ink} — 제각각인 색에서 색상만 살리고 밝기와 진하기를
+        맞춘다. 그래야 여러 막대가 한 벌로 보인다. 회색으로 고른 의뢰는 회색으로 남는다."""
+        try:
+            _l, a, b = _g2_lab(self._job_hex(inf.get("col")) or self.JOB_COLS[0])
+            h, k = math.degrees(math.atan2(b, a)), min(1.0, math.hypot(a, b) / 14.0)
+        except Exception:
+            h, k = 0.0, 0.0
+        if _g2_lab(pal["card"])[0] < 50:
+            bar = _g2_lch(44, 26 * k, h)
+            return {"bar": bar, "dot": _g2_lch(74, 38 * k, h),
+                    "wash": self._mix(bar, pal["card"], 0.62), "ink": "#f6f4f7"}
+        return {"bar": _g2_lch(84, 25 * k, h), "dot": _g2_lch(69, 40 * k, h),
+                "wash": self._mix(_g2_lch(88, 18 * k, h), pal["card"], 0.62), "ink": "#2b2f37"}
+
+    # ── 셈 (끝난 의뢰의 표) ──
+    def _job_table(self):
+        """끝난 의뢰 중 30분 넘게 그린 것 — 그래프와 평균이 같이 본다."""
+        out = []
+        for jid, inf in self._job_order(live=False):
+            s = self._job_sum(jid)
+            if s["total"] < 1800:
+                continue
+            h, won = s["total"] / 3600.0, int(inf.get("price") or 0)
+            day = inf.get("due") or inf.get("start") or max(s["days"] or [self._my_workday()])
+            out.append({"jid": jid, "inf": inf, "h": h, "won": won, "rate": won / h,
+                        "est": s["est"] > s["total"] * 0.5, "year": int(day[:4]),
+                        "big": won >= self.JOB_BIG if won else h >= 50})
+        return out
+
+    @staticmethod
+    def _job_avg(rows):
+        """평균 (시간당 금액, 한 건 시간) — 직접 잰 것이 있으면 추정은 뺀다. 없으면 None."""
+        rows = [r for r in rows if r["won"]]
+        if any(not r["est"] for r in rows):
+            rows = [r for r in rows if not r["est"]]
+        if not rows:
+            return None
+        h = sum(r["h"] for r in rows)
+        return sum(r["won"] for r in rows) / h, h / len(rows)
+
+    @staticmethod
+    def _job_hrs(h):
+        return ("%.1f" % h).replace(".0", "") + "시간" if h < 9.95 else "{:,}시간".format(int(round(h)))
+
+    @staticmethod
+    def _job_short(t):
+        """제목 앞의 [출판사] 같은 머리를 뗀 이름."""
+        s = t
+        while s.startswith("[") and "]" in s:
+            s = s[s.index("]") + 1:].strip()
+        return s if len(s) >= 4 else t
+
+    def _job_want(self, inf):
+        """내 평균 시간당 금액으로 치면 다 그리는 데 걸릴 초 — 모르면 0."""
+        rate = self._job_rate(inf.get("price") or 0) if inf.get("price") else None
+        return inf["price"] / rate[0] * 3600.0 if rate else 0.0
+
+    # ── 조각들 ──
+    def _job_tile(self, st, x0, y0, x1, cap, val, sub=None):
+        """숫자 하나짜리 칸 — sub 를 주면(빈 글이라도) 아래 한 줄이 더 있는 높은 칸."""
+        cv, pal = st["cv"], st["pal"]
+        self._bd_box(cv, x0, y0, x1, y0 + (70 if sub is None else 92), 14, pal["fill"])
+        w = x1 - x0 - 28
+        f = self._bf(8, True)
+        cv.create_text(x0 + 14, y0 + 19, text=self._bd_fit(cap, f, w), font=f, fill=pal["sub"],
+                       anchor="w")
+        sz = 13
+        while sz > 9 and self._tw(val, self._bf(sz, 2)) > w:
+            sz -= 1
+        cv.create_text(x0 + 14, y0 + 46, text=val, font=self._bf(sz, 2), fill=pal["ink"],
+                       anchor="w")
+        if sub:
+            cv.create_text(x0 + 14, y0 + 73, text=self._bd_fit(sub, f, w), font=f,
+                           fill=pal["sub"], anchor="w")
+
+    def _job_seg(self, st, x0, cy, items, cur, fn, right=False):
+        """알약 묶음 전환 — items [(열쇠, 글)]. right 면 x0 이 오른쪽 끝."""
+        cv, pal, f = st["cv"], st["pal"], self._bf(9, True)
+        ws = [int(self._tw(t, f)) + 24 for _k, t in items]
+        x = x0 - sum(ws) - 6 if right else x0
+        self._bd_box(cv, x, cy - 16, x + sum(ws) + 6, cy + 16, 10, pal["seg"])
+        x += 3
+        for (k, t), w in zip(items, ws):
+            on = k == cur
+            if on:
+                self._bd_box(cv, x, cy - 13, x + w, cy + 13, 8, pal["card"], shadow=(2, .10, 1))
+            cv.create_text(x + w / 2.0, cy, text=t, font=f, fill=pal["ink"] if on else pal["sub"])
+            st["hits"].append((x, cy - 16, x + w, cy + 16, lambda k9=k: fn(k9)))
+            x += w
+
+    def _job_bar(self, cv, x0, y, x1, frac, col, back, h=8):
+        """진행 막대."""
+        self._bd_box(cv, x0, y, x1, y + h, h / 2.0, back)
+        if frac > 0:
+            self._bd_box(cv, x0, y, x0 + max(h, (x1 - x0) * min(1.0, frac)), y + h, h / 2.0, col)
+
+    @staticmethod
+    def _job_span(inf):
+        def f(s):
+            try:
+                return "%d/%d" % (int(s[5:7]), int(s[8:10]))
+            except (ValueError, TypeError):
+                return ""
+        a, b = f(inf.get("start") or ""), f(inf.get("due") or "")
+        return ("%s ~ %s" % (a, b)).strip() if a or b else ""
+
+    def _job_pick_at(self):
+        """창의 '고르기' — 우클릭 메뉴와 같은 목록을 커서 자리에."""
+        self._job_popup(self.root.winfo_pointerx(), self.root.winfo_pointery())
+
+    # ── 첫 화면 ──
+    def _job_draw_list(self, st):
+        cv, pal, W, H = st["cv"], st["pal"], st["W"], st["H"]
+        d = self._job_data()
+        x0, x1 = 24, W - 24
+        st["head"]()
+        table = self._job_table()
+        now9 = int(self._my_workday()[:4])
+        years = [r["year"] for r in table] or [now9]
+        yr = self._job_yr or max(years)
+        lo, hi = min(years + [yr]), max(years + [now9])
+        if table:                          # 제목 옆 해 넘기기
+            f = self._bf(9, True)
+            x = x0 + int(self._tw(st["title"], self._bf(13, 2))) + 14
+            w = int(self._tw("%d년" % yr, f))
+            for sx, ic, to in ((x + 8, "l_left", yr - 1), (x + 28 + w, "l_right", yr + 1)):
+                on = lo <= to <= hi
+                self._bd_ic(cv, ic, sx, 30, 15, pal["ink"] if on else pal["line"])
+                if on:
+                    st["hits"].append((sx - 11, 17, sx + 11, 43, lambda t=to: self._job_year(t)))
+            cv.create_text(x + 18, 30, text="%d년" % yr, font=f, fill=pal["ink"], anchor="w")
+        y = self._job_draw_now(st, 58)
+        inyr = [r for r in table if r["year"] == yr]
+        bigs, smalls = [r for r in inyr if r["big"]], [r for r in inyr if not r["big"]]
+        # 안 골랐으면 많은 쪽 — 커미션을 주로 하는 사람에게 일러스트 한 건부터 보이지 않게
+        size = self.us.get("job_size") or ("small" if len(smalls) > len(bigs) else "big")
+        if not (bigs if size == "big" else smalls):
+            size = "big" if bigs or not smalls else "small"
+        rows = bigs if size == "big" else smalls
+        foot = H - 34
+        # 그림 폴더 — 아직 안 이었으면 권하고, 이었으면 아래에 작은 글로
+        dirs = self._clip_mod() is not None and self.us.get("clip_dirs")
+        ask = (self._clip_mod() is not None and not self._clip_dirs()
+               and not self.us.get("clip_later"))
+        if ask:
+            self._job_draw_ask(st, H - 82)
+            foot = H - 108
+        if not table:
+            cv.create_text(x0, y + 14, text="이렇게 써요", font=self._bf(11, True), fill=pal["ink"],
+                           anchor="w")
+            y += 34
+            for i, (a, b) in enumerate((
+                    ("그리는 것을 골라요", "마감·달력에 적어 둔 것에서 고르거나 직접 적어요"),
+                    ("평소처럼 그려요", "그리는 동안 그 작업에 시간이 쌓여요"),
+                    ("끝나면 '끝냈어요'를 눌러요", "걸린 시간과 시간당 금액이 그래프로 남아요"))):
+                self._bd_box(cv, x0, y, x1, y + 74, 16, pal["fill"])
+                self._bd_box(cv, x0 + 18, y + 22, x0 + 48, y + 52, 15, pal["soft"])
+                cv.create_text(x0 + 33, y + 37, text=str(i + 1), font=self._bf(11, 2),
+                               fill=pal["accent"])
+                cv.create_text(x0 + 64, y + 25, text=a, font=self._bf(11, True), fill=pal["ink"],
+                               anchor="w")
+                cv.create_text(x0 + 64, y + 50, text=b, font=self._bf(9), fill=pal["sub"],
+                               anchor="w")
+                y += 82
+        else:
+            avg = self._job_avg(rows)
+            left = sum(max(0.0, self._job_want(i) - self._job_sum(j)["total"])
+                       for j, i in self._job_order())
+            tw = (x1 - x0 - 16) / 3.0
+            for i, (cap, val) in enumerate((
+                    ("시간당 금액", self._job_won(avg[0]) if avg else "—"),
+                    ("한 건에 걸린 시간", self._job_hrs(avg[1] if avg else sum(
+                        r["h"] for r in rows) / len(rows)) if rows else "—"),
+                    ("남은 작업 예상", self._job_hrs(left / 3600.0) if left >= 3600 else "—"))):
+                self._job_tile(st, x0 + i * (tw + 8), y, x0 + i * (tw + 8) + tw, cap, val)
+            y += 70 + 30
+            by = "rate" if self.us.get("job_by") == "rate" else "hours"
+            self._job_seg(st, x0, y, (("hours", "걸린 시간"), ("rate", "시급 순위")), by,
+                          lambda k: self._job_opt("job_by", k))
+            if bigs and smalls:
+                self._job_seg(st, x1, y, (("big", "일러스트 %d" % len(bigs)),
+                                          ("small", "커미션 %d" % len(smalls))), size,
+                              lambda k: self._job_opt("job_size", k), right=True)
+            y += 26
+            if by == "rate":
+                rows = sorted(rows, key=lambda r: -r["rate"])
+            if not rows:
+                cv.create_text(W / 2, y + 60, text="%d년에 끝난 작업이 없어요" % yr,
+                               font=self._bf(10, True), fill=pal["sub"])
+            step = self.JOB_ROW
+            room = max(3, int((foot - 22 - y) // step))
+            pages = max(1, -(-len(rows) // room))
+            pg = self._job_page = max(0, min(self._job_page, pages - 1))
+            top = max([r["h"] for r in rows] or [1])
+            topr = max([r["rate"] for r in rows] + [avg[0] if avg else 1]) * 1.04 or 1
+            show = rows[pg * room:(pg + 1) * room]
+            if by == "rate" and avg:       # 평균 점선 — 줄들 뒤에
+                ax = self._job_lane(x0, x1)[0]
+                aw = self._job_lane(x0, x1)[1] - ax
+                lx = ax + aw * avg[0] / topr
+                yy = y + 2
+                while yy < y + len(show) * step - 2:
+                    cv.create_line(lx, yy, lx, yy + 4, fill=self._mix(pal["sub"], pal["card"], .35))
+                    yy += 8
+            for r in show:
+                (self._job_row_rate if by == "rate" else self._job_row_hours)(
+                    st, r, x0, y, x1, topr if by == "rate" else top, avg)
+                st["hits"].append((x0, y, x1, y + step, lambda j=r["jid"]: self._job_goto(j)))
+                y += step
+            if pages > 1:
+                for sx, ic, to in ((x0 + 10, "l_left", pg - 1), (x0 + 76, "l_right", pg + 1)):
+                    on = 0 <= to < pages
+                    self._bd_ic(cv, ic, sx, foot, 17, pal["ink"] if on else pal["line"])
+                    if on:
+                        st["hits"].append((sx - 14, foot - 14, sx + 14, foot + 14,
+                                           lambda t=to: self._job_goto("", t)))
+                cv.create_text(x0 + 43, foot, text="%d / %d" % (pg + 1, pages),
+                               font=self._bf(9, True), fill=pal["sub"])
+            if by == "rate" and avg and not dirs:
+                cv.create_text(x1, foot, text="점선은 평균 " + self._job_won(avg[0]), anchor="e",
+                               font=self._bf(8, True), fill=pal["sub"])
+            elif any(r["est"] for r in show):
+                cv.create_text(x1, foot, text="'약'은 의뢰 기간의 작업 기록으로 추정한 시간이에요",
+                               font=self._bf(8, True), fill=pal["sub"], anchor="e")
+        if dirs:
+            t, f = "그림 폴더 %d곳 연결됨" % len(dirs), self._bf(8, True)
+            cv.create_text(x1, foot, text=t, font=f, fill=pal["sub"], anchor="e")
+            st["hits"].append((x1 - self._tw(t, f) - 8, foot - 13, x1 + 6, foot + 13,
+                               self._clip_menu))
+
+    @staticmethod
+    def _job_lane(x0, x1):
+        """시급 순위에서 선이 놓이는 자리 (이름과 오른쪽 숫자 사이)."""
+        return x0 + 182, x1 - 174
+
+    def _job_row_hours(self, st, r, x0, y, x1, top, avg):
+        """걸린 시간 한 줄 — 의뢰 색 막대 안에 이름, 막대 끝에 시간, 오른쪽에 시간당 금액."""
+        cv, pal, c = st["cv"], st["pal"], self._job_tint(r["inf"], st["pal"])
+        cy, f1 = y + self.JOB_ROW / 2.0, self._bf(10, True)
+        t = ("약 " if r["est"] else "") + self._job_hrs(r["h"])
+        name = self._job_short(r["inf"]["t"])
+        full = x1 - 92 - x0 - 84
+        bw = max(14, full * r["h"] / top)
+        self._bd_box(cv, x0, cy - 14.5, x0 + bw, cy + 14.5, 9, c["bar"])
+        hx = x0 + bw + 10
+        cv.create_text(hx, cy, text=t, font=f1, fill=pal["ink"], anchor="w")
+        if self._tw(name, f1) + 24 <= bw or bw >= 170:
+            cv.create_text(x0 + 12, cy, text=self._bd_fit(name, f1, bw - 22), font=f1,
+                           fill=c["ink"], anchor="w")
+        else:
+            nx = hx + self._tw(t, f1) + 10
+            cv.create_text(nx, cy, text=self._bd_fit(name, f1, x1 - 92 - nx), font=f1,
+                           fill=pal["ink2"], anchor="w")
+        self._job_row_won(st, r, x1, cy, avg)
+
+    def _job_row_rate(self, st, r, x0, y, x1, top, avg):
+        """시급 순위 한 줄 — 이름, 선 끝의 점, 시간, 시간당 금액."""
+        cv, pal, c = st["cv"], st["pal"], self._job_tint(r["inf"], st["pal"])
+        cy, f1, (a, b) = y + self.JOB_ROW / 2.0, self._bf(10, True), self._job_lane(x0, x1)
+        cv.create_text(x0, cy, text=self._bd_fit(self._job_short(r["inf"]["t"]), f1, a - x0 - 14),
+                       font=f1, fill=pal["ink"], anchor="w")
+        if r["won"]:
+            px = a + (b - a) * r["rate"] / top
+            self._bd_box(cv, a, cy - 2, px, cy + 2, 2, c["bar"])
+            self._bd_box(cv, px - 10, cy - 10, px + 10, cy + 10, 10, pal["card"])
+            self._bd_box(cv, px - 8, cy - 8, px + 8, cy + 8, 8, c["dot"])
+        cv.create_text(x1 - 98, cy, text=("약 " if r["est"] else "") + self._job_hrs(r["h"]),
+                       font=self._bf(9, True), fill=pal["sub"], anchor="e")
+        self._job_row_won(st, r, x1, cy, avg)
+
+    def _job_row_won(self, st, r, x1, cy, avg):
+        pal = st["pal"]
+        hi = bool(avg and r["won"] and r["rate"] >= avg[0] * 0.995)
+        st["cv"].create_text(x1, cy, text=self._job_won(r["rate"]) if r["won"] else "금액 없음",
+                             font=self._bf(10, 2 if hi else True), anchor="e",
+                             fill=pal["ink"] if hi else pal["sub"])
+
+    def _job_draw_now(self, st, y):
+        """맨 위 — 지금 그리는 작업 (크게), 그 아래 하는 중인 다른 작업 둘까지. 다음 y."""
+        cv, pal, W = st["cv"], st["pal"], st["W"]
+        d, x0, x1 = self._job_data(), 24, W - 24
+        got = self._job_cur()
+        if got is None:
+            self._bd_box(cv, x0, y, x1, y + 70, 16, pal["fill"])
+            cv.create_text(x0 + 18, y + 23, text="지금 무엇을 그리고 있나요?",
+                           font=self._bf(11, True), fill=pal["ink"], anchor="w")
+            cv.create_text(x0 + 18, y + 48, text="고르면 그 작업에 시간이 쌓여요",
+                           font=self._bf(9), fill=pal["sub"], anchor="w")
+            st["button"](x1 - 16, y + 35, "고르기", self._job_pick_at, "ink", h=38)
+            y += 70
+        else:
+            jid, inf = got
+            c, s = self._job_tint(inf, pal), self._job_sum(jid)
+            want = self._job_want(inf)
+            h = 128 if want else 98
+            self._bd_box(cv, x0, y, x1, y + h, 16, c["wash"])
+            f8 = self._bf(8, True)
+            self._bd_box(cv, x0 + 18, y + 17, x0 + 26, y + 25, 4, c["dot"])
+            left = self._due_left(inf["due"]) if inf.get("due") else None
+            cap = "지금 하는 작업" + (" · 마감 " + self._due_text(left) if left is not None else "")
+            cv.create_text(x0 + 33, y + 21, text=cap, font=f8, fill=pal["sub"], anchor="w")
+            big = self._job_dur(s["total"])
+            f = self._bf(17, 2)
+            cv.create_text(x1 - 18, y + 61, text=big, font=f, fill=pal["ink"], anchor="e")
+            f2 = self._bf(12, 2)
+            cv.create_text(x0 + 18, y + 50, anchor="w", font=f2, fill=pal["ink"],
+                           text=self._bd_fit(inf["t"], f2, x1 - x0 - 60 - self._tw(big, f)))
+            today = sum((d["secs"].get(jid) or {}).get(self._my_workday(), {}).values())
+            cv.create_text(x0 + 18, y + 77, anchor="w", font=self._bf(9), fill=pal["sub"],
+                           text="오늘 " + self._job_dur(today) if today >= 60 else "오늘은 아직이에요")
+            if want:
+                t = "%d%% · 예상 %s" % (min(999, round(s["total"] / want * 100)),
+                                       self._job_hrs(want / 3600.0))
+                self._job_bar(cv, x0 + 18, y + 102, x1 - 32 - self._tw(t, f8),
+                              s["total"] / want, c["dot"], self._mix(c["wash"], pal["ink"], .08))
+                cv.create_text(x1 - 18, y + 106, text=t, font=f8, fill=pal["sub"], anchor="e")
+            st["hits"].append((x0, y, x1, y + h, lambda: self._job_goto(jid)))
+            y += h
+        for jid, inf in [(j, i) for j, i in self._job_order()
+                         if j != d["cur"] and self._job_sum(j)["total"] >= 60][:2]:
+            c, tot, want = self._job_tint(inf, pal), self._job_sum(jid)["total"], self._job_want(inf)
+            f1 = self._bf(10, True)
+            cy = y + 22
+            self._bd_box(cv, x0 + 18, cy - 4, x0 + 26, cy + 4, 4, c["dot"])
+            t = self._job_dur(tot) + (" / 예상 " + self._job_hrs(want / 3600.0) if want else "")
+            f2 = self._bf(9, True)
+            cv.create_text(x1 - 18, cy, text=t, font=f2, fill=pal["sub"], anchor="e")
+            cv.create_text(x0 + 34, cy, anchor="w", font=f1, fill=pal["ink"],
+                           text=self._bd_fit(inf["t"], f1, x1 - x0 - 72 - self._tw(t, f2)))
+            st["hits"].append((x0, cy - 16, x1, cy + 16, lambda j=jid: self._job_goto(j)))
+            y += 34
+        return y + 14
+
+    # ── 그림 폴더 ──
+    def _job_draw_ask(self, st, y):
+        cv, pal, x0, x1 = st["cv"], st["pal"], 24, st["W"] - 24
+        self._bd_box(cv, x0, y, x1, y + 62, 16, pal["soft"])
+        found = self._clip_found or []
+        a = "클립 스튜디오로 그리시나요?"
+        b = ("그림 폴더를 이으면 걸린 시간을 더 정확히 세요" if not found else
+             "그림이 있는 폴더를 찾았어요 · 이으면 더 정확해요")
+        cv.create_text(x0 + 16, y + 20, text=a, font=self._bf(10, True), fill=pal["ink"], anchor="w")
+        cv.create_text(x0 + 16, y + 44, text=b, font=self._bf(8, True), fill=pal["sub"], anchor="w")
+        self._bd_ic(cv, "l_x", x1 - 18, y + 31, 14, pal["sub"])
+        st["button"](x1 - 36, y + 31, "잇기", self._clip_menu, "ink", h=34)
+        st["hits"].append((x1 - 32, y + 12, x1 - 4, y + 46,
+                           lambda: self._job_opt("clip_later", True)))
+
+    def _clip_find(self):
+        """클립 파일이 있을 만한 곳(문서·사진·바탕화면)에서 폴더 후보를 찾는다 — 창을 처음 열 때
+        한 번, 뒤에서. 맥은 폴더를 보는 것만으로 권한 창이 떠서 안 한다."""
+        if not IS_WIN or self._clip_dirs() or self._clip_found is not None:
+            return
+        self._clip_found = []
+        home, od = os.path.expanduser("~"), os.environ.get("OneDrive") or ""
+        roots = [os.path.join(b, n) for b in (home, od) if b
+                 for n in ("Documents", "Pictures", "Desktop", "문서", "사진", "그림", "바탕 화면")]
+
+        def run():
+            got = {}
+            try:
+                for r in roots:
+                    if os.path.isdir(r):
+                        for e in ClipTime.files(r, True):
+                            k = os.path.dirname(e.path)
+                            got[k] = got.get(k, 0) + 1
+            except Exception:
+                pass
+            self._clip_q.append(sorted(got.items(), key=lambda v: -v[1])[:5])
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _clip_menu(self):
+        """그림 폴더 잇기·떼기."""
+        on = list(self.us.get("clip_dirs") or [])
+
+        def name(p):
+            t = os.path.basename(p.rstrip("/\\")) or p
+            return t if len(t) <= 22 else t[:21] + "…"
+        items = [("그림 폴더 (읽기만 해요)", None)]
+        for p in on:
+            items.append(("✓  " + name(p), lambda p9=p: self._clip_dir_set(p9, False)))
+        for p, n in self._clip_found or []:
+            if p not in on:
+                items.append(("%s  ·  그림 %d개" % (name(p), n),
+                              lambda p9=p: self._clip_dir_set(p9, True)))
+        items.append(("-", None))
+        items.append(("다른 폴더의 그림 고르기…", self._clip_dir_ask))
+        self._strip_popup(items, self.root.winfo_pointerx(), self.root.winfo_pointery())
+
+    def _clip_dir_ask(self):
+        """.clip 하나를 고르면 그 파일이 든 폴더를 잇는다 (폴더 고르기 창은 맥·윈도우가 달라서)."""
+        st = self._job_win
+        own = st["win"] if st is not None and not st["closed"] else None
+        p = self._pick_file("그 폴더의 클립 파일을 하나 골라 주세요", "클립 스튜디오 그림", ("clip",), own)
+        if p:
+            self._clip_dir_set(os.path.dirname(p), True)
+
+    def _clip_dir_set(self, path, on):
+        rows = [p for p in (self.us.get("clip_dirs") or []) if p != path] + ([path] if on else [])
+        self.us["clip_dirs"] = rows[-6:]
+        self._safe("settings", self._save_settings)
+        self._clip_at = 0.0
+        self._say("이었어! 그림을 저장하면 시간을 읽어 올게" if on else "그 폴더는 이제 안 볼게", 4.0)
+        self._job_redraw()
+
+    # ── 한 작업의 리포트 ──
+    def _job_draw_one(self, st, jid):
+        cv, pal, W, H = st["cv"], st["pal"], st["W"], st["H"]
+        d = self._job_data()
+        inf, s = d["info"][jid], self._job_sum(jid)
+        c, live, mine = self._job_tint(inf, pal), self._job_live(inf), bool(inf.get("local"))
+        x0, x1 = 24, W - 24
+        # 머리 — 뒤로 · (고치기 · 빼기) · 닫기
+        self._bd_ic(cv, "l_left", x0 + 6, 30, 18, pal["ink"])
+        cv.create_text(x0 + 22, 30, text="작업 시간", font=self._bf(10, True), fill=pal["sub"],
+                       anchor="w")
+        st["hits"].append((x0 - 10, 12, x0 + 96, 48, lambda: self._job_goto("")))
+        self._bd_ic(cv, "l_x", W - 30, 30, 16, pal["sub"])
+        st["hits"].append((W - 46, 14, W - 14, 46, st["close"]))
+        if mine:
+            self._bd_ic(cv, "l_pen", W - 64, 30, 16, pal["sub"])
+            st["hits"].append((W - 79, 14, W - 49, 46, lambda: self._job_edit(jid)))
+        # 이름표 — 의뢰 색 판에 이름과 총 시간을 크게
+        want = self._job_want(inf) if live else 0.0
+        rate = self._job_rate(inf.get("price") or 0)
+        h = 158 if want else 128
+        y = 56
+        self._bd_box(cv, x0, y, x1, y + h, 18, c["wash"])
+        f8 = self._bf(9, True)
+        self._bd_box(cv, x0 + 20, y + 20, x0 + 28, y + 28, 4, c["dot"])
+        state = ("지금 하는 작업" if d["cur"] == jid else inf.get("stage") or
+                 ("하는 중" if live else "끝낸 작업"))
+        bits = " · ".join(b for b in (state, self._job_span(inf)) if b)
+        cv.create_text(x0 + 35, y + 24, text=bits, font=f8, fill=pal["sub"], anchor="w")
+        ft = self._bf(13, 2)
+        cv.create_text(x0 + 20, y + 54, text=self._bd_fit(inf["t"], ft, x1 - x0 - 40), font=ft,
+                       fill=pal["ink"], anchor="w")
+        fb = self._bf(20, 2)
+        guess = "직접 잰 시간"
+        if s["est"] >= 60:
+            guess = ("의뢰 기간으로 추정" if s["est"] > s["total"] * 0.95
+                     else "추정 %d시간 포함" % max(1, round(s["est"] / 3600.0)))
+        if s["clip"]:
+            guess = "클립 파일 %d개 기준" % s["clip"]
+        big = self._job_dur(s["total"])
+        cv.create_text(x0 + 20, y + 95, text=big, font=fb, fill=pal["ink"], anchor="w")
+        cv.create_text(x0 + 32 + self._tw(big, fb), y + 99, text=guess, font=f8, fill=pal["sub"],
+                       anchor="w")
+        if want:
+            t = "%d%%" % min(999, round(s["total"] / want * 100))
+            self._job_bar(cv, x0 + 20, y + 130, x1 - 30 - self._tw(t, f8), s["total"] / want,
+                          c["dot"], self._mix(c["wash"], pal["ink"], .08))
+            cv.create_text(x1 - 20, y + 134, text=t, font=f8, fill=pal["sub"], anchor="e")
+        y += h + 10
+        # 숫자 셋
+        tw = (x1 - x0 - 16) / 3.0
+        n = len([v for v in s["days"].values() if v >= 600])
+        won = self._job_won(inf["price"]) if inf.get("price") else "—"
+        self._job_tile(st, x0, y, x0 + tw, "금액", won, "" if inf.get("price") or not mine
+                       else "눌러서 적기")
+        if mine and not inf.get("price"):
+            st["hits"].append((x0, y, x0 + tw, y + 92, lambda: self._job_edit(jid)))
+        mx0 = x0 + tw + 8
+        if want:
+            self._job_tile(st, mx0, y, mx0 + tw, "예상 시간", self._job_hrs(want / 3600.0),
+                           "비슷한 %d건 평균" % rate[1])
+        elif inf.get("price") and s["total"] >= 1800 and not live:
+            self._job_tile(st, mx0, y, mx0 + tw, "시간당 금액",
+                           self._job_won(inf["price"] / (s["total"] / 3600.0)),
+                           "내 평균 %s" % self._job_won(rate[0]) if rate else "")
+        else:
+            self._job_tile(st, mx0, y, mx0 + tw, "시간당 금액", "—",
+                           "금액이 없는 작업" if not inf.get("price") else "끝나면 나와요")
+        self._job_tile(st, x0 + (tw + 8) * 2, y, x1, "그린 날", "%d일" % n,
+                       ("타이머가 잰 날" if s["clip"] else
+                        "하루 %s" % self._job_dur(s["total"] / n)) if n else "아직 없어요")
+        y += 92 + 28
+        # 날짜별 막대 — 최근 30일
+        f = self._bf(10, True)
+        cv.create_text(x0, y, text="날짜별 (타이머)" if s["clip"] else "날짜별", font=f,
+                       fill=pal["ink"], anchor="w")
+        keys = sorted(k for k, v in s["days"].items() if v >= 60)[-30:]
+        by0, by1 = y + 20, y + 112
+        if keys:
+            top = max(s["days"][k] for k in keys)
+            cv.create_text(x1, y, text="가장 많이 그린 날 " + self._job_dur(top),
+                           font=self._bf(8, True), fill=pal["sub"], anchor="e")
+            step = min(34.0, (x1 - x0) / float(len(keys)))
+            bw = max(4, int(step * 0.62))
+            for i, k in enumerate(keys):
+                bx = x0 + i * step
+                h9 = max(5, (by1 - by0) * s["days"][k] / top)
+                self._bd_box(cv, bx, by1 - h9, bx + bw, by1, min(6, bw / 2.0),
+                             c["dot"] if s["days"][k] == top else c["bar"])
+            for i, an in (((0, "w"), (len(keys) - 1, "e")) if len(keys) > 3 else ((0, "w"),)):
+                cv.create_text(x0 if i == 0 else x0 + i * step + bw, by1 + 13,
+                               text="%d/%d" % (int(keys[i][5:7]), int(keys[i][8:10])),
+                               font=self._bf(8, True), fill=pal["sub"], anchor=an)
+        else:
+            cv.create_text(x0, by0 + 16, text="아직 그린 날이 없어요", font=self._bf(9),
+                           fill=pal["sub"], anchor="w")
+            by1 = by0 + 24
+        # 부위별
+        y = by1 + 46
+        cv.create_text(x0, y, text="부위별", font=f, fill=pal["ink"], anchor="w")
+        parts = sorted(((k, v) for k, v in s["parts"].items() if k and v >= 60),
+                       key=lambda r: -r[1])
+        tracked = sum(s["parts"].values())
+        tip = self._job_tip(inf, s, want, rate, live)
+        foot = H - 38
+        room = max(1, int((foot - 30 - (50 if tip else 0) - y - 18) // 28))
+        rows = parts[:room - 1] if len(parts) > room - 1 or tracked - sum(
+            v for _k, v in parts) >= 60 else parts
+        rest = tracked - sum(v for _k, v in rows)
+        if parts and rest >= 60:
+            rows = rows + [("그 밖의 시간", rest)]
+        y += 18
+        if not parts:
+            self._bd_box(cv, x0, y, x1, y + 44, 14, pal["fill"])
+            cv.create_text(W / 2, y + 22, font=self._bf(9), fill=pal["sub"],
+                           text="데드라인 시계에 '소매 묘사'처럼 적고 그리면 부위별로 나뉘어요")
+        f1 = self._bf(9, True)
+
+        def lab(v):
+            return "%s · %d%%" % (self._job_dur(v), round(v / tracked * 100))
+        rw = max([self._tw(lab(v), f1) for _k, v in rows] or [0])
+        for k, v in rows:
+            cv.create_text(x0, y + 12, text=self._bd_fit(k, f1, 130), font=f1, fill=pal["ink"],
+                           anchor="w")
+            cv.create_text(x1, y + 12, text=lab(v), font=f1, fill=pal["sub"], anchor="e")
+            self._job_bar(cv, x0 + 142, y + 8, x1 - rw - 16, v / tracked,
+                          c["bar"] if k == "그 밖의 시간" else c["dot"], pal["fill"])
+            y += 28
+        if tip:
+            y = foot - 78
+            self._bd_box(cv, x0, y, x1, y + 42, 14, pal["fill"])
+            cv.create_text(x0 + 16, y + 21, anchor="w", font=f, fill=pal["ink"], text=tip)
+        # 단추 — 오른쪽에 주요한 것, 왼쪽에 덜 쓰는 것
+        if live:
+            x = (st["button"](x1, foot, "그만 재기", lambda: self._job_set(""), "fill")
+                 if d["cur"] == jid else
+                 st["button"](x1, foot, "이 작업 하기", lambda: self._job_set(jid), "ink"))
+            if mine:
+                st["button"](x - 8, foot, "끝냈어요", lambda: self._job_finish(jid), "fill")
+        elif mine:
+            st["button"](x1, foot, "다시 열기", lambda: self._job_finish(jid, False), "fill")
+        x, f = x0, self._bf(9, True)
+        acts = [("시간 고치기", lambda: self._job_fix(jid))]
+        if self._clip_dirs() and self._clip_mod() is not None:
+            acts.append(("그림 파일", lambda: self._clip_popup(jid)))
+        if mine:
+            sure = self._job_sure[0] == jid and time.time() - self._job_sure[1] < 5.0
+            acts.append(("한 번 더 누르면 빼요" if sure else "목록에서 빼기",
+                         lambda: self._job_drop(jid) if sure else self._job_drop_ask(jid)))
+        for i, (t, fn) in enumerate(acts):
+            if i:
+                self._bd_box(cv, x + 8, foot - 1, x + 11, foot + 2, 1.5, pal["sub"])
+                x += 19
+            w = self._tw(t, f)
+            cv.create_text(x, foot, text=t, font=f, fill=pal["sub"], anchor="w")
+            st["hits"].append((x - 5, foot - 16, x + w + 5, foot + 16, fn))
+            x += w
+
+    def _job_tip(self, inf, s, want, rate, live):
+        """맨 아래 한 줄 — 끝난 것은 견적에, 하는 중인 것은 계획에 쓴다."""
+        if want:
+            left = want - s["total"]
+            return ("내 평균대로라면 %d시간쯤 더 그리면 돼요" % max(1, round(left / 3600))
+                    if left > 1800 else "내 평균보다 %s 더 그렸어요" % self._job_dur(max(0, -left)))
+        if rate and s["total"] >= 3600 and not live:
+            return "내 시간당 평균으로 치면 %s짜리 작업이에요" % self._job_won(
+                rate[0] * s["total"] / 3600.0)
+        return ""
+
+    def _job_fix(self, jid):
+        """잘못 쌓인 시간을 더하거나 뺀다 — 오늘 칸에 적는다."""
+        def done(t):
+            t = str(t).strip()
+            minus = t.startswith("-")
+            kind, v = self._dl_parse2(t.lstrip("+-").strip())
+            if kind != "dur" or v <= 0:
+                self._say("'1시간 30분'이나 '-30분'처럼 적어 줘", 5.0)
+                return
+            day, d = self._my_workday(), self._job_data()
+            if jid in d["mark"]:          # 클립 시간은 저장할 때마다 새로 세니 따로 적는다
+                d["fix"][jid] = round(float(d["fix"].get(jid) or 0) + (-v if minus else v), 1)
+            elif minus:
+                self._job_take_off(jid, v)
+            else:
+                self._job_put(jid, day, "", v)
+            self._job_save()
+            self._safe("relayout", self._relayout_card)
+            self._job_redraw()
+        self._board_ask("시간 고치기 — 더하려면 1시간 30분, 빼려면 -30분처럼 적어 주세요", "", done)
+
+    def _job_take_off(self, jid, secs):
+        """직접 잰 시간에서 secs 만큼 뺀다 — 최근 날부터, 부위 없는 것부터."""
+        rows = self._job_data()["secs"].get(jid) or {}
+        for day in sorted(rows, reverse=True):
+            for part in sorted(rows[day]):
+                n = min(secs, rows[day][part])
+                rows[day][part] = round(rows[day][part] - n, 1)
+                secs -= n
+                if secs <= 0:
+                    return
+
+    def _job_drop_ask(self, jid):
+        """실수로 누르면 기록이 사라지니 두 번 눌러야 뺀다."""
+        self._job_sure = (jid, time.time())
+        self._job_redraw()
+
+    def _job_drop(self, jid):
+        """직접 적은 작업을 목록에서 뺀다 — 잰 시간은 '의뢰 없이' 로 돌린다."""
+        d = self._job_data()
+        for day, row in (d["secs"].pop(jid, None) or {}).items():
+            for part, n in row.items():
+                self._job_put(self.JOB_NONE, day, part, n)
+        for k in ("info", "clips", "mark", "fix"):
+            d[k].pop(jid, None)
+        self._job_save()
+        self._job_goto("")
 
     # ── 뽀모도로 창의 탭·메뉴 단추 ─────────────────────────────────────────
     def _pomo_tab(self):
@@ -35097,6 +37128,9 @@ class Mascot:
         {"id": "deadline", "label": "데드라인 시계",
          "say": "뽀모도로 창 가운데 탭이 데드라인 시계예요 — 목표 시각을 정하면 바탕화면에 아날로그 시계가 붙어요",
          "open": "pomo_dl", "gate": "_dl_gate"},
+        {"id": "jobs", "label": "작업 시간",
+         "say": "의뢰마다 걸린 시간을 재 드려요 — 우클릭 메뉴의 '지금 작업'에서 그리는 것을 고르면 돼요",
+         "open": "jobs", "gate": "_job_gate"},
     )
     FEAT_FIRST = 12.0            # 켜고 이만큼 지나면 첫 안내
     FEAT_GAP = 10 * 60.0         # 앞 안내를 그냥 흘려보냈으면 다음까지 이만큼
@@ -35223,6 +37257,9 @@ class Mascot:
             self._safe("sw_open", self._sw_open)
         elif op == "pomo_dl":
             self._safe("dl_open", self._dl_open)
+        elif op == "jobs":
+            self._feat_seen("jobs")
+            self._safe("job_open", self._job_open)
         elif op in ("bgm_stop", "bgm_friends", "bgm_video", "bgm_set"):
             self._safe("bgm_win", self._bgm_win, "pl")
             st9 = getattr(self, "_bgm_st", None)
@@ -40220,6 +42257,8 @@ class Mascot:
             self._safe("tray_tick", self._tray_tick)
         if getattr(self, "_ahist_q", None):
             self._safe("agent_hist_tick", self._agent_hist_tick)
+        if self.cfg.get("jobs"):
+            self._safe("job_poll", self._job_poll, now)
         self._safe("stretch", self._stretch_tick, now, sleeping)
         self._safe("gesture", self._gest_tick, now, sleeping)
         self._safe("goal", self._goal_tick, now)
@@ -46672,6 +48711,7 @@ class Mascot:
         # 바탕화면 말풍선도 같이 — 일정이 바뀌면 띄워 둔 줄도 바뀐다
         self._safe("due_refresh", self._due_refresh)
         self._safe("todo_refresh", self._todo_refresh)
+        self._safe("job_sync", self._job_sync)
 
     @staticmethod
     def _cal_dn(y, m, d):
@@ -46905,6 +48945,7 @@ class Mascot:
         got = self._cal_put(None, str(d9.get("name") or "마감"), cats[0]["id"] if cats else "",
                             min(n, self._cal_today()), n, [], pd=True, pt=False)
         if got:
+            self._safe("job_due", self._job_due_event, key, got)
             i = self._cal_due_idx(key)           # 그 사이 목록이 바뀌었을 수 있다 — 다시 찾는다
             if i is not None:
                 self.dues.pop(i)
@@ -59834,7 +61875,10 @@ class Mascot:
         return got
 
     def _pick_image_file(self):
-        """그림 파일 고르기 창 — tkinter.filedialog 없이.
+        return self._pick_file("그림 고르기", "그림", ("png", "jpg", "jpeg", "webp", "bmp"))
+
+    def _pick_file(self, title, kind, exts, owner=None):
+        """파일 고르기 창 — tkinter.filedialog 없이.
 
         굳힌 exe 에는 안 쓰던 하위 모듈이 안 들어 있어 (지뢰 21) 준사의
         '그림 고르기 버튼이 안 눌려요'가 됐다. 윈도우는 comdlg32, 맥은
@@ -59876,16 +61920,16 @@ class Mascot:
                 try:
                     # 꾸미기 창이 '항상 위'라 소유자를 안 주면 파일 창이
                     # 그 뒤에 숨는다 — '안 열려요'로 보인 원인
-                    w2 = getattr(self, "_deco_win", None) or self.root
+                    w2 = owner or getattr(self, "_deco_win", None) or self.root
                     ofn.hwndOwner = int(w2.wm_frame(), 16)
                 except Exception:
                     pass
-                ofn.lpstrFilter = ("그림\0*.png;*.jpg;*.jpeg;*.webp;*.bmp\0"
-                                   "모든 파일\0*.*\0\0")
+                ofn.lpstrFilter = "%s\0%s\0모든 파일\0*.*\0\0" % (
+                    kind, ";".join("*." + x for x in exts))
                 ofn.nFilterIndex = 1
                 ofn.lpstrFile = ctypes.cast(buf, ctypes.c_wchar_p)
                 ofn.nMaxFile = 4096
-                ofn.lpstrTitle = "그림 고르기"
+                ofn.lpstrTitle = title
                 ofn.Flags = 0x00081800    # 존재하는 파일만·경로 유효·숨김 무시
                 if dlg.GetOpenFileNameW(ctypes.byref(ofn)):
                     return buf.value
@@ -59903,8 +61947,8 @@ class Mascot:
             # 프로세스 안에 없으니 재진입 자체가 없다.
             try:
                 import subprocess
-                scr = ('POSIX path of (choose file with prompt "그림 고르기" '
-                       'of type {"png","jpg","jpeg","webp","bmp"})')
+                scr = 'POSIX path of (choose file with prompt "%s" of type {%s})' % (
+                    title, ",".join('"%s"' % x for x in exts))
                 r = subprocess.run(["osascript", "-e", scr],
                                    capture_output=True, text=True,
                                    timeout=600)
@@ -59914,8 +61958,8 @@ class Mascot:
         try:
             from tkinter import filedialog
             return filedialog.askopenfilename(
-                title="그림 고르기",
-                filetypes=[("그림", "*.png *.jpg *.jpeg *.webp *.bmp"),
+                title=title,
+                filetypes=[(kind, " ".join("*." + x for x in exts)),
                            ("모든 파일", "*.*")]) or ""
         except Exception:
             return ""
