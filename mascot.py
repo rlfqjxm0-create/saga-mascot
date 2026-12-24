@@ -1408,6 +1408,45 @@ def _dk_dim(col):
     return out
 
 
+def ux_tones(cc):
+    """창에 쓰는 색 한 벌을 캐릭터 색에서 뽑는다 (모든 창이 같은 표를 본다).
+
+    예전에는 캐릭터마다 손으로 적은 글자색(도로롱 #b59cc0 — 흰 카드에서 대비
+    2.4:1)을 썼다. 색상만 남기고 **밝기를 못 박아** 어느 캐릭터든 똑같이 읽힌다.
+    text 본문 · sub 곁글자(흰 바탕 4.5:1 넘게) · panel 창 바탕 · soft 옅은 채움 ·
+    line 구분선 · track 게이지 바탕 · deep 강조 글자 · on 채움색 위 글자.
+    """
+    def lch(c):
+        L, a, b = _g2_lab(c)
+        return L, math.hypot(a, b), math.degrees(math.atan2(b, a)) % 360
+    fill = cc.get("fill") or CARD_FILL
+    text = cc.get("text") or CARD_NAVY
+    fL, fC, fh = lch(fill)
+    _tL, tC, th = lch(text)
+    gray = fC < 8                        # 준사·개처럼 무채색인 캐릭터
+    k = 0.25 if gray else 1.0
+    ink = _g2_lch(18, min(tC, 14) * (k if gray else 1), th)
+    # 게이지 바탕을 **다른 색상으로 골라 둔** 캐릭터(프고 — 초록에 파랑, 요청)는
+    # 그 색을 지킨다. 같은 계열이면 위 표대로 밝기를 맞춘다.
+    track = _g2_lch(91.0, 4.5 * k, fh)
+    own = str(cc.get("track") or "")
+    if own and not gray:
+        _oL, oC, oh = lch(own)
+        if oC >= 8 and abs((oh - fh + 180) % 360 - 180) > 75:
+            track = own
+    return {
+        "text": ink,
+        "sub": _g2_lch(45, min(tC, 13) * (k if gray else 1), th),
+        "panel": _g2_lch(95.6, 2.4 * k, fh),
+        "soft": _g2_lch(94.2 if not gray else 93.5, 7.5 * k, fh),
+        "line": _g2_lch(91.2, 4.0 * k, fh),
+        "track": track,
+        "hero": _g2_lch(87, min(tC + 4, 17) * k, th),      # 창 머리의 큰 면
+        "deep": (_g2_lch(42, max(34, min(fC + 14, 56)), fh) if not gray else ink),
+        "on": "#ffffff" if fL < 58 else ink,
+    }
+
+
 def _dk(col):
     """다크 테마 색. 꺼져 있거나 모르는 값이면 그대로."""
     if not _DARK_ON or col is None:
@@ -1486,6 +1525,9 @@ LV_ROW = 22                      # 카드 맨 위 레벨·칭호 줄의 높이
 # (실측: 글자 100/130/160% 모두 20px 안팎으로 고정).
 LV_TRIM = 5
 GOAL_ROW = 22                    # 시계형 카드에 목표 진행바가 쓰는 높이
+CARD_TIME_Y = 20                 # 상태·시간 줄의 한가운데 (레벨 줄 아래에서)
+CARD_BAR_DY = 25                 # 상태·시간 줄 한가운데에서 게이지까지
+CARD_JOB_H = 25                  # 데드라인을 걸었을 때 맨 아래 한 줄
 # 레벨을 몇 번째 판으로 세고 있는지. 이 숫자를 올리면 모두가 Lv1부터 다시
 # 시작한다 (저장된 lv_secs를 버린다). 함부로 올리지 말 것 — 친구들이 쌓은
 # 레벨이 통째로 사라진다.
@@ -1499,7 +1541,6 @@ LV_EPOCH_DAY = "2026-08-11"
 INK_DY = -1.5
 TIMER_H = 92                     # 타이머 카드 영역 높이 (게이지형 = 준사)
 OY_CLOCK_COMPACT = 70            # 시계형 카드 접힘 (상태+시간 한 줄)
-OY_CLOCK_OPEN = 182             # 시계형 카드 펼침 (시계 + 시간)
 YT_BAR = 24                      # 음악 버튼이 카드 위에 요구하는 여백
 # 타이머 카드와 머리 사이 여백 보정의 범위. 머리 위에 소품을 얹으면
 # 세로가 많이 필요해 60 으로는 모자란다(도로롱) — 넉넉히 넓혀 두고,
@@ -1551,7 +1592,6 @@ DEFAULT_SETTINGS = {
     "pomo_long": 15,      # 네 번째 뒤 긴 휴식(분)
     "sleep_min": 10,      # 이 시간(분) 동안 무입력이면 수면 모드
     "shadow": True,       # 캐릭터 뒤 옅은 그림자
-    "clock_open": False,  # 시계형 카드에서 시계 펼침 상태
     "autostart": True,    # 윈도우 시작 시 자동 실행 (exe로 배포된 경우만 적용)
     "sound": True,        # 타자 소리 (Mechvibes 팩)
     "sound_volume": 60,   # 타자 소리 볼륨 (0~100)
@@ -1631,7 +1671,24 @@ DEFAULT_SETTINGS = {
 # 사람은 '이게 최대'라고 생각하고 더 키울 수 있는 줄 몰랐다. 그래서 예전
 # 160%(=1.6배)를 100%로 다시 매기고, 눈금을 45~100%로 바꿨다. 보이는
 # 숫자만 달라졌을 뿐 실제 크기의 폭은 그대로다.
-UI_FONT = "Malgun Gothic"     # 시작할 때 프리텐다드가 실리면 바뀐다
+UI_FONT = "Malgun Gothic"     # 시작할 때 SUIT(없으면 프리텐다드)가 실리면 바뀐다
+UI_FONT_BODY = ""             # 굵지 않은 글자용 (SUIT SemiBold) — 얇은 굵기는 안 쓴다
+
+
+def ui_font(n, bold=False):
+    """창 글꼴 한 벌 — 본문·굵게(True)·가장 굵게(2). 모든 창이 이 길로 온다.
+
+    윈도우의 글자 그리기(GDI)는 SUIT 를 한 단계 가늘게 보이게 한다 (실측). 그래서
+    한 단계 굵은 얼굴을 준다 — 본문은 Bold, 굵은 것은 ExtraBold. PIL 로 구울 때는
+    원래 굵기(SemiBold·Bold·ExtraBold)로 돌아간다 (font_bold 가 셋째 값으로 가른다).
+    """
+    if UI_FONT_BODY.startswith("SUIT"):
+        if bold == 2:
+            return ("SUIT ExtraBold", n, "bold")
+        return ("SUIT ExtraBold", n) if bold else ("SUIT", n)
+    if bold or not UI_FONT_BODY:
+        return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+    return (UI_FONT_BODY, n)
 
 
 def _mac_font_register(path):
@@ -1666,7 +1723,7 @@ def load_ui_font(char_dir):
     글꼴 모양·자간이 맥(애플 SD 고딕 Neo)과 비슷해진다. 파일이 없거나
     실패하면 맑은 고딕 그대로. 맥은 시스템 글꼴이 이미 그 모습이라 안 바꾼다.
     """
-    global UI_FONT
+    global UI_FONT, UI_FONT_BODY
     if not IS_WIN:
         if IS_MAC:
             # '맑은 고딕'은 맥에 없다 — 없는 이름을 주면 Tk 가 **없는
@@ -1704,6 +1761,11 @@ def load_ui_font(char_dir):
                                             0x10, None)      # FR_PRIVATE
         if got:
             UI_FONT = "Pretendard"
+            if (os.path.isfile(os.path.join(d, "SUIT-SemiBold.otf"))
+                    and os.path.isfile(os.path.join(d, "SUIT-Bold.otf"))):
+                UI_FONT, UI_FONT_BODY = "SUIT", "SUIT SemiBold"
+            elif os.path.isfile(os.path.join(d, "Pretendard-SemiBold.otf")):
+                UI_FONT_BODY = "Pretendard SemiBold"
     except Exception:
         pass
 
@@ -1711,6 +1773,17 @@ def load_ui_font(char_dir):
 FONT_SPAN = 1.6
 FONT_MIN, FONT_MAX = 45, 100
 DOT_OTHER = "#f0b95e"     # 딴짓 중(작업앱 아님) 표시색
+
+
+def font_bold(f):
+    """글꼴 짝의 굵기 — 0 본문(SemiBold) · 1 굵게(Bold) · 2 가장 굵게(ExtraBold)."""
+    try:
+        flag = len(f) > 2 and "bold" in str(f[2:]).lower()
+        if "ExtraBold" in str(f[0]):
+            return 2 if flag else 1
+        return int(flag)
+    except Exception:
+        return 0
 
 
 class _POINT(ctypes.Structure):
@@ -4210,9 +4283,9 @@ class _CharSheet:
             if isinstance(f, (tuple, list)):
                 if len(f) > 1:
                     pt = abs(float(f[1]))
-                bold = any(str(v).lower() == "bold" for v in f[2:])
+                bold = font_bold(f)
             px = max(6, int(round(pt * own._tk_ppp())))
-            font = own._pil_font(px, bold)
+            font = own._pil_font_for(txt, px, bold)
             if font is None:
                 return self._spill_text(x, y, **kw)
             d = self.dr
@@ -4288,6 +4361,111 @@ class _CharSheet:
             self.dr.line(list(pts) + [pts[0]], fill=o, width=w,
                          joint="curve" if w > 2 else None)
         return 0
+
+
+class _FineSheet(_CharSheet):
+    """타이머 카드를 모으는 시트 — 도형을 4배로 그려 줄여 가장자리가 매끈하다.
+
+    PIL 도형도 안티에일리어싱이 없어서 그냥 그리면 귀·단추가 계단진다. 카드는
+    내용이 바뀔 때만 다시 그리므로(1초에 한 번쯤) 이만큼 써도 싸다.
+    """
+    S = 4
+
+    def _patch(self, pts, m, fn):
+        x0 = int(math.floor(min(p[0] for p in pts) - m))
+        y0 = int(math.floor(min(p[1] for p in pts) - m))
+        x1 = int(math.ceil(max(p[0] for p in pts) + m)) + 1
+        y1 = int(math.ceil(max(p[1] for p in pts) + m)) + 1
+        x0, y0 = max(0, x0), max(0, y0)
+        x1, y1 = min(self.im.width, x1), min(self.im.height, y1)
+        if x1 <= x0 or y1 <= y0:
+            return 0
+        S = self.S
+        big = Image.new("RGBA", ((x1 - x0) * S, (y1 - y0) * S), (0, 0, 0, 0))
+        fn(ImageDraw.Draw(big), lambda p: ((p[0] - x0) * S, (p[1] - y0) * S), S)
+        # 미리 곱해 줄인다 — 투명한 자리의 검정이 가장자리에 안 섞이게
+        sm = big.convert("RGBa").resize((x1 - x0, y1 - y0), Image.BOX).convert("RGBA")
+        self.im.alpha_composite(sm, (x0, y0))
+        return 0
+
+    def _fo(self, kw):
+        return (_dk(self._col(kw.get("fill", ""))), _dk(self._col(kw.get("outline", ""))),
+                float(kw.get("width", 1) or 1))
+
+    def create_polygon(self, *a, **kw):
+        pts = self._flat(a)
+        if len(pts) < 3:
+            return 0
+        if kw.get("smooth"):
+            pts = self._spline(pts, kw.get("splinesteps", 12), closed=True)
+        f, o, w = self._fo(kw)
+
+        def go(d, t, S):
+            q = [t(p) for p in pts]
+            if f is not None:
+                d.polygon(q, fill=f)
+            if o is not None:
+                d.line(q + q[:2], fill=o, width=max(1, int(round(w * S))), joint="curve")
+        return self._patch(pts, w + 1, go)
+
+    def create_line(self, *a, **kw):
+        pts = self._flat(a)
+        if len(pts) < 2:
+            return 0
+        if kw.get("smooth"):
+            pts = self._spline(pts, kw.get("splinesteps", 12))
+        col = _dk(self._col(kw.get("fill", "#000000")) or "#000000")
+        w = float(kw.get("width", 1) or 1)
+        cap = str(kw.get("capstyle", "")) == "round"
+
+        def go(d, t, S):
+            q = [t(p) for p in pts]
+            d.line(q, fill=col, width=max(1, int(round(w * S))), joint="curve")
+            if cap:
+                r = w * S / 2.0
+                for px, py in (q[0], q[-1]):
+                    d.ellipse([px - r, py - r, px + r, py + r], fill=col)
+        return self._patch(pts, w + 1, go)
+
+    def _boxed(self, x0, y0, x1, y1, kw, name):
+        f, o, w = self._fo(kw)
+        if f is None and o is None:
+            return 0
+        pts = [(min(x0, x1), min(y0, y1)), (max(x0, x1), max(y0, y1))]
+
+        def go(d, t, S):
+            a, b = t(pts[0]), t(pts[1])
+            # Tk 는 선을 테두리 양쪽으로 반씩 걸친다
+            h = w * S / 2.0 if o is not None else 0
+            getattr(d, name)([a[0] - h, a[1] - h, b[0] + h, b[1] + h], fill=f,
+                             outline=o, width=max(1, int(round(w * S))))
+        return self._patch(pts, w + 1, go)
+
+    def create_oval(self, x0, y0, x1, y1, **kw):
+        return self._boxed(x0, y0, x1, y1, kw, "ellipse")
+
+    def create_rectangle(self, x0, y0, x1, y1, **kw):
+        return self._boxed(x0, y0, x1, y1, kw, "rectangle")
+
+    def create_arc(self, x0, y0, x1, y1, **kw):
+        f, o, w = self._fo(kw)
+        st, ext = float(kw.get("start", 0.0)), float(kw.get("extent", 90.0))
+        a0, a1 = sorted((-(st + ext), -st))
+        style = str(kw.get("style", "pieslice"))
+        pts = [(min(x0, x1), min(y0, y1)), (max(x0, x1), max(y0, y1))]
+
+        def go(d, t, S):
+            a, b = t(pts[0]), t(pts[1])
+            box = [a[0], a[1], b[0], b[1]]
+            wd = max(1, int(round(w * S)))
+            if style == "arc":
+                h = wd / 2.0
+                d.arc([box[0] - h, box[1] - h, box[2] + h, box[3] + h], a0, a1,
+                      fill=o or f or "#000000", width=wd)
+            else:
+                (d.chord if style == "chord" else d.pieslice)(box, a0, a1, fill=f,
+                                                              outline=o, width=wd)
+        return self._patch(pts, w + 1, go)
 
 
 class _LazySheet(_CharSheet):
@@ -7339,7 +7517,7 @@ class TodoPanel:
             except Exception:
                 pass
         m = tk.Menu(self.top, tearoff=0,
-                    font=(UI_FONT, self.MENU_FS))
+                    font=ui_font(self.MENU_FS))
         if self.on_edit is not None:
             m.add_command(label="수정", command=lambda: self.on_edit(idx))
         m.add_command(label="완료", command=lambda: self.on_done(idx))
@@ -7351,16 +7529,16 @@ class TodoPanel:
         f_one = self._flip_of(idx)
         m.add_command(label="꼬리 오른쪽으로" if f_one else "꼬리 왼쪽으로",
                       command=lambda k=key: self._flip_one(k))
-        sub = tk.Menu(m, tearoff=0, font=(UI_FONT, self.MENU_FS))
+        sub = tk.Menu(m, tearoff=0, font=ui_font(self.MENU_FS))
         z_one = self._zoom_of(idx)
         for z in self.ZOOMS:
             sub.add_command(label=("● " if z == z_one else "    ") + f"{z}%",
                             command=lambda p=z, k=key: self._zoom_one(k, p))
         m.add_cascade(label="이 칸 크기", menu=sub)
-        sub2 = tk.Menu(m, tearoff=0, font=(UI_FONT, self.MENU_FS))
+        sub2 = tk.Menu(m, tearoff=0, font=ui_font(self.MENU_FS))
         sub2.add_command(label="꼬리 방향 전부 바꾸기",
                          command=self._toggle_flip)
-        sub3 = tk.Menu(sub2, tearoff=0, font=(UI_FONT, self.MENU_FS))
+        sub3 = tk.Menu(sub2, tearoff=0, font=ui_font(self.MENU_FS))
         for z in self.ZOOMS:
             sub3.add_command(
                 label=("● " if z == self.zoom else "    ") + f"{z}%",
@@ -7603,8 +7781,9 @@ def runs_pack(segs):
 
 def run_font(bold, italic, base, size=0, k=1.0):
     """구간 하나를 그릴 글꼴."""
-    name = ("bold " if bold else "") + ("italic" if italic else "")
-    return (UI_FONT, max(6, round((base + size) * k)),
+    f9 = ui_font(max(6, round((base + size) * k)), bool(bold))
+    name = ("bold " if len(f9) > 2 else "") + ("italic" if italic else "")
+    return (f9[0], f9[1],
             name.strip() or "")
 
 
@@ -8651,6 +8830,8 @@ class Mascot:
         # 한 번은 켜 준다 — 딱 한 번만이라, 그 뒤에 다시 끄면 꺼진 채로 둔다.
         if not self.us.get("shadow_on"):
             self.us["shadow_on"] = True
+            self.us["shadow"] = True
+            self._save_settings()
         # '자리비움' 상태는 켤 때 온라인으로 되돌린다. 자리비움은 캐릭터가
         # 통째로 사라지는 상태인데 재시작해도 저장값으로 유지되어, 실수로
         # 누른 사람에게는 **캐릭터가 안 나오는 버그**로 보였다 (젖소 도로롱
@@ -8659,7 +8840,6 @@ class Mascot:
         # 밥은 캐릭터가 보이니 그대로 둔다.
         if str(self.us.get("chip") or "") == "away":
             self.us["chip"] = "online"
-            self.us["shadow"] = True
             self._save_settings()
 
         # 패션(스킨) 슬롯 — 파츠만 다른 폴더에서 읽고 설정·기록은 그대로 공유
@@ -8815,16 +8995,18 @@ class Mascot:
             _cv_init3.__doc__ = _orig_cv_init3.__doc__
             tk.Canvas.__init__ = _cv_init3
             tk.Canvas._ena_dark = True
+        tn9 = ux_tones(cc)
         self.card = {
             "bg": cc.get("bg", "#ffffff"), "border": cc.get("border", CARD_BORDER),
-            "text": cc.get("text", CARD_NAVY), "sub": cc.get("sub", CARD_GRAY),
-            "track": cc.get("track", CARD_TRACK), "fill": cc.get("fill", CARD_FILL),
+            "text": tn9["text"], "sub": tn9["sub"], "deep": tn9["deep"],
+            "on": tn9["on"], "hero": tn9["hero"],
+            "track": tn9["track"], "fill": cc.get("fill", CARD_FILL),
             "deco": cc.get("deco", "panda"),
             # 설정·브리핑 창 배경 (캐릭터 테마에 맞춰 바꿀 수 있게)
             # 유리 테마면 키 색 — 이 값으로 칠한 자리가 전부 유리가 된다
-            "panel": GLASS_KEY if self._glass else cc.get("panel", "#fffdfe"),
-            "soft": cc.get("soft", "#fbf3f7"),
-            "line": cc.get("line", "#f0e6ec"),
+            "panel": GLASS_KEY if self._glass else tn9["panel"],
+            "soft": tn9["soft"],
+            "line": tn9["line"],
         }
         if self._dark:
             # 바탕 계열(판·채움·띠)은 뒤집힌 결과가 밝으면 밝은 테마의 기본색을
@@ -8835,7 +9017,8 @@ class Mascot:
                      "line": "#f0e6ec", "track": CARD_TRACK, "fill": CARD_FILL}
             for k9, v9 in list(self.card.items()):
                 if k9 != "deco" and isinstance(v9, str) and v9.startswith("#"):
-                    out9 = _dk_text(v9) if k9 == "text" else _dk(v9)
+                    out9 = (_dk_text(v9) if k9 in ("text", "deep", "on")
+                            else _dk(v9))
                     if k9 in base9 and (_dk_lum(out9) or 0.0) > 0.6:
                         out9 = _dk(base9[k9])
                     self.card[k9] = out9
@@ -8897,7 +9080,6 @@ class Mascot:
         self._fs_at = 0.0            # 전체화면 여부를 마지막으로 물어본 시각
         self._fs_hidden = False      # 전체화면 프로그램 때문에 비켜 있는가
         self.has_clock = self.timer_on and self.ws_path is not None
-        self.clock_open = bool(self.us.get("clock_open")) if self.has_clock else False
 
         self.font_k = 1.0        # 창을 만든 뒤 화면 배율을 보고 다시 정한다
         self.oy = self._timer_oy()                  # 캐릭터 전체 y 오프셋
@@ -9174,6 +9356,10 @@ class Mascot:
                      "mins": [],      # 작업한 분(0~1439) — 시계에 칠할 자리
                      "day": ""}       # mins가 가리키는 작업일
         self._act = set()            # 위 mins의 작업용 사본 (빠른 추가)
+        self._wx_at = 0.0            # 워크스페이스 내보내기를 마지막에 쓴 시각
+        self._wx_hist_at = 0.0       # 지난 날 기록을 마지막에 다시 읽은 시각
+        self._wx_hist = {}           # 내보낼 지난 날 작업 시간 {날짜: 초}
+        self._wx_state = "idle"      # 이번 프레임의 측정 상태 (work/other/idle)
         self._drag_px = 0.0          # 지금 끌고 있는 획의 길이
         self._drag_at = None         # 마지막 커서 자리
         self._ctrl_on = False        # Ctrl을 누르고 있는가 (되돌리기 판정)
@@ -9209,6 +9395,10 @@ class Mascot:
         # 파츠의 움직임 프레임을 미리 굽는데, 그 캐시에 PIL 을 담을지
         # ImageTk 를 담을지가 이 값으로 갈린다 (_pic).
         self._sheet = None           # 지금 몸을 모으고 있는 시트
+        self._card_fine_im = None    # 매끈한 층에 올릴 카드 한 장
+        self._card_fine_sig = None
+        self._card_fine_at = 0.0
+        self._card_fine_bad = False  # 시트가 모르는 그림이 있어 옛 길로 가는가
         self._char_lay = None        # 몸 레이어 창 (처음 그릴 때 만든다)
         self._mac_keep_job = None    # 맥 투명 유지 바퀴 예약 (하나만 돈다)
         self._mac_z_note = 0.0       # 창 층 되올림을 마지막으로 남긴 시각
@@ -9306,14 +9496,26 @@ class Mascot:
                              background=_hb,
                              activeforeground="#ffffff",
                              activebackground=_hab)
-        menu.add_separator()
+        # 마이 보드 — 홈 내 칸의 집 아이콘과 같은 창을 연다.
+        self._new_menu_idx = {}
+        if self._board_on():
+            _nb9 = self._menu_new("board")
+            menu.add_command(label="마이 보드  ●" if _nb9 else "마이 보드",
+                             command=lambda: self._safe("board_open",
+                                                        self._board_open_menu))
+            self._new_menu_idx["board"] = (menu.index("end"), "마이 보드")
+            if _nb9:
+                try:
+                    menu.entryconfig(menu.index("end"), foreground="#e0525c")
+                except Exception:
+                    pass
+        menu.add_command(label="뽀모도로 타이머",
+                         command=lambda: self._safe("pomo_win",
+                                                    self._pomo_win))
         if self.todo_on:
             menu.add_command(label="할 일 추가", command=self.add_todo)
         if self.cfg.get("deadline_on"):
             menu.add_command(label="마감 추가", command=self.add_due)
-        menu.add_command(label="뽀모도로 타이머",
-                         command=lambda: self._safe("pomo_win",
-                                                    self._pomo_win))
         # 플레이리스트는 뽀모도로 바로 아래, 그 밑에 가름끈 (요청).
         # 유튜브 노래와 환경음이 한 창의 두 탭이라 항목은 하나다.
         self._bgm_menu = None
@@ -9333,24 +9535,9 @@ class Mascot:
                                      foreground="#e0525c")
                 except Exception:
                     pass
-        # 여기까지가 '오늘 할 일' 묶음 — 아래는 꾸미기·소리 묶음 (요청)
+        # 여기까지가 큰 단추 여섯 개 (직접 그리는 메뉴 · PM_TILES)
         menu.add_separator()
         # 상태 칩 — 지금 무엇을 하는 중인지 홈에 알린다 (요청).
-        # 맨 위에 두고(요청: 상태 칩 → 소품 새로고침 → BGM → 슬라임),
-        # 커서를 올리면 목록이 옆으로 나온다.
-        # 마이 보드 — 상태 칩 바로 위 (요청). 홈 내 칸의 집 아이콘과 같은 창을 연다.
-        self._new_menu_idx = {}
-        if self._board_on():
-            _nb9 = self._menu_new("board")
-            menu.add_command(label="마이 보드  ●" if _nb9 else "마이 보드",
-                             command=lambda: self._safe("board_open",
-                                                        self._board_open_menu))
-            self._new_menu_idx["board"] = (menu.index("end"), "마이 보드")
-            if _nb9:
-                try:
-                    menu.entryconfig(menu.index("end"), foreground="#e0525c")
-                except Exception:
-                    pass
         if self.cfg.get("chips"):
             sub9 = tk.Menu(menu, tearoff=0, font=self._uf(9),
                            bg=self.card["panel"], fg=self.card["text"],
@@ -9375,16 +9562,20 @@ class Mascot:
                 "chip_menu_mark", self._chip_menu_mark))
             menu.add_cascade(label="상태 칩", menu=sub9)
             self._chip_menu = sub9
+        # 꾸미기 — 소품·슬라임·자석 모드를 한데 묶는다 (메뉴가 열네 줄이라
+        # 찾기 힘들었다 · 2026-12-23)
+        deco9 = tk.Menu(menu, tearoff=0, font=self._uf(9))
+        self._deco_menu = deco9
         # 소품 새로고침 — 껐다 켜야만 소품이 바뀌던 것을 그 자리에서
         # 바꾼다 (건의). 뽑을 것이 둘 이상일 때만 보인다.
         if self._prop_count() > 1:
-            menu.add_command(label="소품 새로고침",
-                             command=lambda: self._safe("prop_refresh",
-                                                        self._prop_refresh))
+            deco9.add_command(label="소품 새로고침",
+                              command=lambda: self._safe("prop_refresh",
+                                                         self._prop_refresh))
         if self.cfg.get("slime"):
             # 꺼내기/치우기와 종류 고르기를 '슬라임' 하나로 모은다.
             # 켬/끔은 체크 표시로, 종류는 라디오로 지금 상태가 보이게.
-            sub = tk.Menu(menu, tearoff=0, font=self._uf(9))
+            sub = tk.Menu(deco9, tearoff=0, font=self._uf(9))
             self._slime_on_var = tk.BooleanVar(value=False)
             sub.add_checkbutton(label="꺼내 놓기", variable=self._slime_on_var,
                                 command=self._slime_toggle)
@@ -9401,36 +9592,38 @@ class Mascot:
             # tk 메뉴는 글자 일부만 색을 못 주므로 점 문자를 붙이고 그
             # 항목 전체를 빨갛게 한다.
             _new = self._slime_new()
-            menu.add_cascade(label="슬라임  ●" if _new else "슬라임", menu=sub)
-            self._slime_menu_idx = menu.index("end")
+            deco9.add_cascade(label="슬라임  ●" if _new else "슬라임", menu=sub)
+            self._slime_menu_idx = deco9.index("end")
             if _new:
                 try:
-                    menu.entryconfig(self._slime_menu_idx,
+                    deco9.entryconfig(self._slime_menu_idx,
                                      foreground="#e0525c")
                 except Exception:
                     pass
                 sub.config(postcommand=lambda: self._safe(
                     "slime_seen_menu", self._slime_menu_seen))
             self._slime_menu = sub
-        menu.add_separator()
+        if deco9.index("end") is not None:
+            menu.add_cascade(label="꾸미기", menu=deco9)
         menu.add_command(label="환경설정", command=self.open_settings)
         if self.cfg.get("update_dot"):
             menu.add_command(label="업데이트 소식", command=self.open_update_news)
-        if self.has_clock:
-            menu.add_command(label="시계 펼치기 / 접기",
-                             command=self._toggle_clock)
-        if (self.timer_on and self.ws_path is None
+        # 아래 셋(초기화·복구·작업 종료)은 표시를 꺼 둬도 있어야 한다 —
+        # 측정은 늘 돌므로 하루를 끝낼 길이 필요하다 (하독 요청 11/30)
+        if (self.ws_path is None
                 and self.cfg.get("reset_menu", False)):
             # 초기화는 기본 숨김 — 작업 종료의 '새로 시작'과 겹친다.
             # 필요한 캐릭터만 config 의 reset_menu 로 켠다.
             menu.add_command(label="타이머 초기화", command=self._timer_reset)
-        if self.timer_on and self.ws_path is None:
+        if self.ws_path is None:
             # 복구는 남긴다 — 실수로 날린 기록을 되살리는 길
             menu.add_command(label="타이머 복구",
                              command=lambda: self._safe(
                                  "unreset", self._timer_unreset))
-        # 자석 모드 — 켜고 화면 끝으로 끌고 가면 붙는다 (요청: 이 자리에).
-        # '오류 기록 폴더 열기'는 환경설정 아래쪽으로 옮겼다 (요청).
+        menu.add_separator()
+        # 자석 모드 — '작업 종료' 바로 위에 켜고 끄는 스위치로 (요청: 꾸미기에
+        # 묶지 말고 따로, 눈에 띄게 — 모습을 바꾸는 게 아니라 모드를 바꾸는 것이다).
+        # 직접 그리는 메뉴는 이 줄을 스위치 달린 띠로 그린다 (PM_MODES).
         if self.cfg.get("magnet") and (IS_WIN or IS_MAC):
             self._mag_var = tk.BooleanVar(master=self.root,
                                           value=bool(self.us.get("magnet")))
@@ -9445,26 +9638,24 @@ class Mascot:
                     menu.entryconfig(menu.index("end"), foreground="#e0525c")
                 except Exception:
                     pass
-        menu.add_separator()
         # 작업 종료는 카드에서 뺐으므로 여기가 유일한 통로다. 맨 위에 두고
         # 색과 굵기로 다른 항목과 구분한다 — 하루를 끝내는, 되돌릴 수 없는
         # 동작이라 다른 것과 같은 모양이면 눈에 안 들어온다.
-        if self.timer_on:
-            # 파스텔 테마에서도 흰 글자가 읽히도록 카드색을 조금 어둡게 쓴다
-            _bg = self._shade(self.card["fill"], 0.22)
-            # 다크 테마는 이 띠가 밝게 뒤집히므로 글자를 검정으로 (요청 —
-            # 흰 글자가 안 보였다). _dk_keep 으로 등록해 메뉴 훑기가 안 바꾼다.
-            _fg9 = _dk_keep("#101011") if self._dark else "#ffffff"
-            _abg9 = self._shade(_bg, 0.25)
-            if self._dark:
-                # 띠 색을 테마색에서 뽑으면 캐릭터·폼마다 밝게도 어둡게도
-                # 뒤집힌다 — 다크에서는 밝은 회색 띠 + 검은 글자로 못 박는다
-                _bg, _abg9 = _dk_keep("#e6e6e7"), _dk_keep("#c9c9ca")
-            menu.add_command(label="  작업 종료  ", command=self._end_workday,
-                             font=self._uf(9, True),
-                             foreground=_fg9, background=_bg,
-                             activeforeground=_fg9,
-                             activebackground=_abg9)
+        # 파스텔 테마에서도 흰 글자가 읽히도록 카드색을 조금 어둡게 쓴다
+        _bg = self._shade(self.card["fill"], 0.22)
+        # 다크 테마는 이 띠가 밝게 뒤집히므로 글자를 검정으로 (요청 —
+        # 흰 글자가 안 보였다). _dk_keep 으로 등록해 메뉴 훑기가 안 바꾼다.
+        _fg9 = _dk_keep("#101011") if self._dark else "#ffffff"
+        _abg9 = self._shade(_bg, 0.25)
+        if self._dark:
+            # 띠 색을 테마색에서 뽑으면 캐릭터·폼마다 밝게도 어둡게도
+            # 뒤집힌다 — 다크에서는 밝은 회색 띠 + 검은 글자로 못 박는다
+            _bg, _abg9 = _dk_keep("#e6e6e7"), _dk_keep("#c9c9ca")
+        menu.add_command(label="  작업 종료  ", command=self._end_workday,
+                         font=self._uf(9, True),
+                         foreground=_fg9, background=_bg,
+                         activeforeground=_fg9,
+                         activebackground=_abg9)
         menu.add_command(label="종료", command=self.close)
         self._menu = menu            # 트레이 아이콘에서도 같은 메뉴를 쓴다
         # 메뉴 항목을 고를 때도 '똑' — 항목이 스무 개가 넘어 하나하나
@@ -9714,12 +9905,15 @@ class Mascot:
         self._fg_checked = 0.0
         self._fg_work = False
         self.state_path = os.path.join(self.state_dir, ".timer_state.json")
-        if self.timer_on:
-            # 연동 중이어도 **획·키·클릭·거리와 기준점은 불러와야 한다.**
-            # 에이전트 몫은 누적 시간(seconds)뿐이다. 예전에는 레벨만
-            # 불러와서, 껐다 켤 때마다 브리핑의 획·키·클릭이 0으로
-            # 돌아갔다 (지뢰 69의 짝 — 저장은 고쳤는데 불러오기가 빠졌다).
-            self._timer_load(secs=(self.ws_path is None))
+        # 타이머 **표시**를 꺼도 기록은 불러온다 — 측정은 늘 돈다 (하독 요청
+        # 11/30: 표시를 끄면 재기까지 멈춰, 숨긴 동안 그린 시간이 사라졌다).
+        # 연동 중이어도 **획·키·클릭·거리와 기준점은 불러와야 한다.**
+        # 에이전트 몫은 누적 시간(seconds)뿐이다. 예전에는 레벨만
+        # 불러와서, 껐다 켤 때마다 브리핑의 획·키·클릭이 0으로
+        # 돌아갔다 (지뢰 69의 짝 — 저장은 고쳤는데 불러오기가 빠졌다).
+        self._carry = None           # 껐다 켠 뒤 넘겨받은 (작업일, 그날 일한 초)
+        self._ahist_again = 0.0      # 지난 날 기록을 다시 맞춰 볼 시각 (0 = 없음)
+        self._timer_load(secs=(self.ws_path is None))
         self._lv_seen = self._level()
         # 혼자 재는 캐릭터는 지금 누적을 기준으로 잡아 둔다 — 안 그러면 켤
         # 때마다 첫 프레임 몫을 한 번씩 흘린다. 연동 중이면 첫 틱에 에이전트
@@ -9791,9 +9985,11 @@ class Mascot:
         self._room_img_cache = {}    # 앉은 모습 그림 (상한 있음)
         self._room_head_cache = {}   # 앉은 그림의 머리 자리 (작은 튜플)
         self._room_hat_cache = {}    # 방 카드용 고깔모자 그림 (상한 있음)
-        self._room_page = 0          # 홈 페이지 (9명씩)
-        self._room_pages = 1
-        self._room_page_btn = []     # 페이지 화살표 자리
+        self._room_tips = []         # 홈의 작은 이름표 자리
+        self._room_bg_drawn = False  # 배경에 그림·색을 깔았는가
+        self._room_dock_box = None   # 아래 띠에서 커서가 올라간 단추
+        self._room_game_btn = None
+        self._room_menu_btn = None
         self._bubble_cache = {}      # 매끈한 말풍선 그림 (상한 있음)
         self._room_deco_cache = {}   # 홈 꾸미기 그림 (상한 있음)
         self._room_deco_ver = 0      # 꾸미기를 바꾸면 올라간다 (배경 다시)
@@ -9819,8 +10015,6 @@ class Mascot:
         self._room_ask_win = None    # 홈에 처음 들어갈 때 묻는 창
         self._room_pick = None       # 방에서 고른 사람 (없으면 방 전체)
         self._room_cur = ""          # 지금 방 창 커서 (같은 값을 다시 넣으면 깜빡)
-        self._room_rows = 2          # 방 창에 들어가는 줄 수
-        self._room_cols = 3          # 방 창에 들어가는 칸 수 (창 크기에 따라)
         self._room_size = (0, 0)     # 마지막으로 배치한 창 크기
         self._room_toast = None      # '보냈어요' 알림 (글, 시각)
         self._msg_win = None         # 오늘 한 줄 적는 창
@@ -10039,6 +10233,7 @@ class Mascot:
         self._msg_hover = None       # 커서가 올라간 한마디 말풍선
         self._self_cup_at = 0.0      # 본인 컵케이크를 먹은 시각 (10분에 1번)
         self._soft_cache = {}        # 매끈한 원·그림자 그림 (상한 있음)
+        self._room_stage_cache = {}  # 홈 칸 바탕 (용량 상한)
         self._room_dxc = {}          # 방 그림의 책상 중심 치우침 (slot,tag)→px
         self._room_meta_h = {}       # 방 그림의 머리선 캐시 (slot → 0~1)
         self._mq_img = None          # 지금 프레임의 마퀴 그림
@@ -10786,6 +10981,34 @@ class Mascot:
         except Exception:
             return 0
 
+    @staticmethod
+    def _shrink_over(im, size):
+        """얼굴 위에 겹쳐 얹는 조각(앞머리·눈)을 줄인다 — 가장자리에 흰 선이 안 생기게.
+
+        그냥 줄이면(LANCZOS) 투명한 자리와 만나는 줄에서 색만 살짝 넘쳐 안쪽
+        한 줄이 밝아진다. 바탕과 같은 색이라 안 보여야 할 앞머리 둘레가 이마에
+        가는 흰 선으로 떠올랐다 (실측 — 원본끼리 합친 그림보다 8 넘게 밝은
+        픽셀이 눈 조각에서 220개, 이렇게 하면 4개). 투명한 자리를 둘레 색으로
+        메워 두고 색과 투명도를 따로 줄인다.
+        """
+        try:
+            al = im.getchannel("A")
+            pm, fill = im.convert("RGBa"), None
+            for r in (24, 8, 3, 1):
+                b = pm.filter(ImageFilter.GaussianBlur(r)).convert("RGBA")
+                if fill is None:
+                    fill = b.convert("RGB")
+                else:
+                    fill.paste(b.convert("RGB"), mask=b.getchannel("A").point(
+                        lambda v: 255 if v > 12 else 0))
+            fill.paste(im.convert("RGB"), mask=al.point(lambda v: 255 if v >= 250
+                                                        else 0))
+            out = fill.resize(size, Image.LANCZOS)
+            out.putalpha(al.resize(size, Image.LANCZOS))
+            return out
+        except Exception:
+            return im.resize(size, Image.LANCZOS)
+
     def _load_parts(self):
         s = self.s
 
@@ -10807,8 +11030,11 @@ class Mascot:
             im = Image.open(os.path.join(self.parts_dir,
                                          f"{name}.png")).convert("RGBA")
             if s != 1.0:
-                im = im.resize((max(1, round(im.width * s)),
-                                max(1, round(im.height * s))), Image.LANCZOS)
+                sz9 = (max(1, round(im.width * s)), max(1, round(im.height * s)))
+                if name in self.COVER_CHECK or name in (self.layout.get("faces") or ()):
+                    im = self._shrink_over(im, sz9)
+                else:
+                    im = im.resize(sz9, Image.LANCZOS)
             return im
 
         def firm(name, im):
@@ -11283,11 +11509,11 @@ class Mascot:
         gap = (max(CARD_GAP_MIN, min(CARD_GAP_MAX, int(self.us.get("card_gap") or 0)))
                + int(self.cfg.get("card_gap_base", 0)))
         if self.has_clock:
-            base = OY_CLOCK_OPEN if self.clock_open else OY_CLOCK_COMPACT
-            return max(0, base + self._yt_bar() + GOAL_ROW
+            return max(0, OY_CLOCK_COMPACT + self._yt_bar() + GOAL_ROW
+                       + self._dl_row()
                        + max(0, self._lv_row() - LV_TRIM) - lift + gap)
         extra = int(self.cfg.get("card_top", 22)) - 22        # 장식 여유 (토끼 귀)
-        return max(0, TIMER_H + extra + self._yt_bar()
+        return max(0, TIMER_H + extra + self._yt_bar() + self._dl_row()
                    + max(0, self._lv_row() - LV_TRIM) - lift + gap)
 
     def _bake_oy(self):
@@ -11486,16 +11712,14 @@ class Mascot:
         return max(LV_ROW, round(LV_ROW * getattr(self, "font_k", 1.0)))
 
     def _card_geom(self):
-        """현재 타이머 카드의 위치·크기. 시계 펼침이면 세로 직사각형."""
+        """현재 타이머 카드의 위치·크기."""
         lv = self._lv_row()
         lv = (lv - LV_TRIM) if lv else 0
-        if self.has_clock and self.clock_open:
-            w, h = 148, 150 + lv + GOAL_ROW   # 세로가 살짝 더 긴 직사각형
-        elif self.has_clock:
-            w, h = 196, 40 + lv + GOAL_ROW
+        if self.has_clock:
+            w, h = 200, 40 + lv + GOAL_ROW + self._dl_row()
         else:
             # 작업 종료 버튼은 우클릭 메뉴로 옮겼다 — 그 자리에 레벨·칭호가 온다
-            w, h = 200, 62 + lv
+            w, h = 200, 62 + lv + self._dl_row()
         x0 = getattr(self, "card_cx", self.W / 2) - w / 2
         # 창 밖으로 나가지 않게 — 책상이 한쪽으로 치우친 캐릭터도 안 잘리게
         x0 = max(3.0, min(x0, self.W - w - 3.0)) if self.W >= w + 6 else x0
@@ -12699,9 +12923,6 @@ class Mascot:
                 # 뽀모도로가 도는 동안만 뜨는 시계 배지 — 창을 연다
                 self._safe("ui_click", self._ui_click)
                 self._safe("pomo_win", self._pomo_win)
-            elif self.has_clock and on_card:
-                self._safe("ui_click", self._ui_click)
-                self._toggle_clock()
             elif (self.cfg.get("chips") and self._chip() == "away"
                     and not on_card and py > self.oy):
                 # 자리비움 중 빈 자리(책상)를 눌렀다 — 온라인으로 돌아온다.
@@ -12767,6 +12988,71 @@ class Mascot:
                         "flip": self.todo_flip, "zoom": self.todo_zoom})
         except Exception:
             pass
+
+    # ── 선물본 워크스페이스로 내보내기 (config ws_export) ──────────────
+    # 마스코트가 원본이고 워크스페이스가 따라간다 (준사 요청 11/30 — 워크
+    # 스페이스 내장 타이머보다 마스코트가 더 정확하게 잰다). 상태 폴더의
+    # `.ws_out/` 에 둘을 둔다 —
+    #   live.json    2초마다 덮어쓰기: 작업일·오늘 시간·작업 중인지·오늘
+    #                작업한 분·지난 날 작업 시간. 워크스페이스는 ts 가 싱싱할
+    #                때만 오늘 몫을 기록한다 (마스코트가 꺼져 있으면 기록 안 함).
+    #   events.jsonl 한 줄씩 덧붙이기: 끝낸 할 일·마감, 작업 종료.
+    #                워크스페이스가 읽어 간 뒤 지운다 (꺼져 있어도 쌓여 기다린다).
+    # 연동(ws_path)으로 도는 내 도로롱은 에이전트 길을 쓰므로 여기 안 들어온다.
+    WX_EVERY = 2.0
+    WX_HIST_DAYS = 35
+
+    def _ws_out_dir(self):
+        d = os.path.join(self.state_dir, ".ws_out")
+        if not os.path.isdir(d):
+            os.makedirs(d, exist_ok=True)
+        return d
+
+    def _ws_export_tick(self, now):
+        if self.ws_path is not None or now - self._wx_at < self.WX_EVERY:
+            return
+        self._wx_at = now
+        if now - self._wx_hist_at > 60 or not self._wx_hist_at:
+            self._wx_hist_at = now
+            hist9 = {}
+            try:
+                for k9, v9 in (self._hist_load() or {}).items():
+                    if isinstance(v9, dict):
+                        w9 = int(float(v9.get("work") or 0))
+                        if 0 < w9 <= 86400:
+                            hist9[str(k9)[:10]] = w9
+            except Exception:
+                self._log_error("ws_export_hist")
+            keep9 = sorted(hist9)[-self.WX_HIST_DAYS:]
+            self._wx_hist = dict((k9, hist9[k9]) for k9 in keep9)
+        # 06시 직후 아직 어제 기준인 몇 초는 오늘 값을 싣지 않는다 (지뢰 78)
+        stale9 = bool(self._day_stale())
+        today9 = None if stale9 else int(max(0.0, min(86400.0,
+                                                       self._today_secs())))
+        out = {"v": 1, "slot": self.char,
+               "name": str(self.cfg.get("name") or self.char),
+               "day": self._my_workday(), "today": today9,
+               "active": self._wx_state == "work",
+               "mins": [] if stale9 else sorted(int(m) for m in self._act
+                                                if 0 <= int(m) < 1440),
+               "hist": self._wx_hist, "ts": round(now, 2)}
+        _save_json(os.path.join(self._ws_out_dir(), "live.json"), out)
+
+    def _ws_event(self, kind, text=""):
+        """끝낸 할 일·마감·작업 종료를 워크스페이스 몫으로 적어 둔다.
+
+        덧붙이기(append)라 여는 순간 지워지지 않는다 (지뢰 35 와 다르다 —
+        대기열이지 상태가 아니다). 워크스페이스가 꺼져 있어도 쌓인다."""
+        if not self.cfg.get("ws_export") or self.ws_path is not None:
+            return
+        now9 = time.time()
+        ev = {"id": "%s-%d-%d" % (self.char, int(now9 * 1000),
+                                  random.randint(0, 99999)),
+              "k": str(kind), "t": str(text or "").strip()[:500],
+              "day": self._my_workday(), "ts": round(now9, 2)}
+        with open(os.path.join(self._ws_out_dir(), "events.jsonl"), "a",
+                  encoding="utf-8") as fp:
+            fp.write(json.dumps(ev, ensure_ascii=False) + "\n")
 
     def _todo_upload(self, text):
         """완료한 할 일을 워크스페이스 '오늘의 할일'에 완료 상태로 올린다.
@@ -12902,6 +13188,8 @@ class Mascot:
         if ref[0] == "ev":
             # 달력에서 온 줄 — 그 단계를 끝낸 것으로 (단계가 없으면 일정을 끝냄으로)
             left = max(0, len(getattr(self, "_todo_refs", [])) - 1)
+            self._safe("ws_ev", self._ws_event, "todo",
+                       self._ws_ev_label(ref[1], ref[2]))
             self._cal_pin_done(ref[1], ref[2])
             done_text = None
         else:
@@ -12912,6 +13200,7 @@ class Mascot:
             del self.todos[idx]
             self._todo_save()
             self._safe("todo_up", self._todo_upload, done_text)
+            self._safe("ws_ev", self._ws_event, "todo", done_text)
             self._todo_refresh()
         now = time.time()
         self.smile_until = now + 4.0        # 웃는 표정 (파츠 없으면 그냥 넘어감)
@@ -13112,7 +13401,7 @@ class Mascot:
                 on = marks_of(*rng)(key) if rng else sty[key]
                 cv.itemconfig(shape, fill=cd["fill"] if on else cd["soft"],
                               outline=cd["fill"] if on else cd["border"])
-                cv.itemconfig(tid, fill="#ffffff" if on else cd["sub"])
+                cv.itemconfig(tid, fill=cd["on"] if on else cd["sub"])
             cv.itemconfig(chips["size"][1], text="크기 %+d" % sty["s"]
                           if sty["s"] else "크기 보통")
             apply_font()
@@ -13317,13 +13606,6 @@ class Mascot:
         self._safe("win_pos", self._save_win_pos)
         self._say("여백을 저장했어요", secs=2.0)
 
-    def _toggle_clock(self):
-        """시계 펼침/접힘 — 창 높이를 바꾸고(아래 고정) 좌표·그림자 재계산."""
-        self.clock_open = not self.clock_open
-        self.us["clock_open"] = self.clock_open
-        self._save_settings()
-        self._relayout_card()
-
     def close(self):
         if getattr(self, "_tres_on", False):
             try:
@@ -13366,10 +13648,10 @@ class Mascot:
                 except Exception:
                     pass
                 self._stk_after = None
-            if self.timer_on:
-                # 연동 중이어도 저장한다 — 시간은 에이전트가 주지만
-                # 획·클릭·되돌리기·거리는 캐릭터만 세기 때문이다.
-                self._timer_save()
+            # 표시를 꺼 둬도 저장한다 — 측정은 늘 돈다 (하독 요청).
+            # 연동 중이어도 저장한다 — 시간은 에이전트가 주지만
+            # 획·클릭·되돌리기·거리는 캐릭터만 세기 때문이다.
+            self._timer_save()
             if self._amb is not None:
                 try:
                     self._amb.close()      # 환경음은 창과 함께 끈다
@@ -13489,6 +13771,12 @@ class Mascot:
             self.zero_at = float(st.get("zero_at", 0) or 0)
             self.day_key = str(st.get("day_key", "") or "")
             self.day_base = float(st.get("day_base", 0) or 0)
+            # 연동 중에는 위에서 누적을 안 가져오므로, 컴퓨터를 끄고 잔 다음
+            # 날 켜면 '어제 일한 시간'이 0으로 보였다. 그래서 _day_roll 이
+            # 어제 획·클릭·거리를 기록에 안 옮기고 버렸고(52일 중 34일),
+            # 자동 브리핑도 한 번도 안 떴다. 그날 몫만 따로 들고 간다.
+            self._carry = (self.day_key, min(86400.0, max(
+                0.0, float(st.get("seconds", 0) or 0) - self.day_base)))
             self.goal_cheered = str(st.get("goal_cheered", "") or "")
             self.lv_secs = self._lv_of(st)
             saved = st.get("stat")
@@ -13794,7 +14082,9 @@ class Mascot:
         self._lv_glow = now              # 카드 테두리를 한 바퀴 도는 반짝이
         self._safe("burst", self._burst, 18, 40)
 
-    HIST_DAYS = 60               # 하루 기록을 며칠치 보관할지
+    # 하루 기록을 며칠치 보관할지. 60일이던 것을 10년으로 — 한 줄이 150바이트
+    # 남짓이라 1년에 50KB 다. 획·거리는 여기 말고는 원본이 없다.
+    HIST_DAYS = 3660
 
     def _day_hour(self):
         """하루가 바뀌는 시각 (환경설정). 사람마다 생활 리듬이 달라서 연다."""
@@ -14008,10 +14298,15 @@ class Mascot:
         if ref is None:
             return
         if ref[0] == "ev":
+            self._safe("ws_ev", self._ws_event, "due",
+                       self._ws_ev_label(ref[1], None))
             self._cal_pin_done(ref[1], -1)
         else:
             if not (0 <= ref[1] < len(self.dues)):
                 return
+            self._safe("ws_ev", self._ws_event, "due",
+                       str(self.dues[ref[1]].get("name") or "").strip()
+                       or "마감")
             self.dues.pop(ref[1])
             self._due_save()
             self._due_refresh()
@@ -14107,8 +14402,10 @@ class Mascot:
         d = _load_json(self._hist_path())
         return d.get("days", {}) if isinstance(d, dict) else {}
 
-    def _hist_add(self, key=None):
+    def _hist_add(self, key=None, secs=None):
         """그날 기록을 남긴다. 작업 종료 때와 작업일이 바뀔 때 부른다.
+
+        `secs` 는 지금 재는 값 대신 넣을 그날의 작업 시간 (꺼진 채 날을 넘긴 때).
 
         작업 시간은 '더하기'가 아니라 '덮어쓰기'다 — 하루에 몇 번을 끝내도
         같은 값이 되어 겹칠 수가 없다. 획·클릭처럼 세션마다 0으로 되돌리는
@@ -14131,7 +14428,8 @@ class Mascot:
         s_ = self.stat
         dist = self._dist_m()
         days[key] = {
-            "work": max(int(cur.get("work", 0)), int(self._today_secs())),
+            "work": max(int(cur.get("work", 0)),
+                        int(self._today_secs() if secs is None else secs)),
             "strokes": int(cur.get("strokes", 0)) + int(s_.get("strokes", 0)),
             "keys": int(cur.get("keys", 0)) + int(s_.get("keys", 0)),
             "best": max(int(cur.get("best", 0)), int(s_.get("best", 0))),
@@ -14224,6 +14522,9 @@ class Mascot:
         def pull():
             got = {}
             for key, have in want:
+                # **서버에 묻기 전에** 본다. 에이전트가 그날 몫을 아직 들고
+                # 있으면 곧 제 손으로 보낸다 — 여기서 채우면 두 번 쌓인다.
+                held = key not in pushed and self._agent_holds(key)
                 try:
                     with urllib.request.urlopen(
                             "%s/work-timer/today?date=%s" % (base, key),
@@ -14231,9 +14532,13 @@ class Mascot:
                         d9 = json.loads(fp.read().decode("utf-8")) or {}
                     n9 = int(d9.get("total_seconds") or 0)
                 except Exception:
-                    return          # 백엔드가 꺼져 있다 — 조용히 물러난다
+                    # 백엔드가 꺼져 있다 — 부팅 직후면 곧 뜨므로 다시 본다
+                    self._ahist_again = time.time() + 120
+                    break
                 if n9 > have:
                     got[key] = n9
+                elif held and have - n9 >= 60:
+                    self._ahist_again = time.time() + 600
                 elif have - n9 >= 60 and have <= 86400 and key not in pushed:
                     # **반대 방향** — 에이전트가 꺼져 있던 동안 마스코트가
                     # 혼자 잰 시간은 백엔드에 없다 (2026-09-09 실측: 이레에
@@ -14247,6 +14552,28 @@ class Mascot:
                 self._ahist_q.append(got)
 
         threading.Thread(target=pull, daemon=True).start()
+
+    def _agent_holds(self, key):
+        """에이전트가 그 날짜 몫을 아직 서버에 안 보내고 들고 있는가.
+
+        켜 둔 채 06시를 넘기면 에이전트는 **다음에 그림을 그릴 때** 어제를
+        보낸다. 그 사이에 도로롱이 '서버에 어제가 없네' 하고 채워 넣어서,
+        같은 시간이 두 번 쌓였다 (9~11월에 여섯 날).
+        에이전트는 체크포인트 → 보관함 → 서버 차례로 옮기므로 **체크포인트를
+        먼저** 본다. 거꾸로 보면 옮기는 순간에 둘 다 없는 것으로 읽힌다.
+        읽다가 실패하면 들고 있는 것으로 친다 — 늦게 채우는 편이 낫다.
+        """
+        base = os.path.dirname(self.ws_path or "")
+        for name in (".session_checkpoint", ".pending_sessions"):
+            try:
+                with open(os.path.join(base, name), encoding="utf-8") as fp:
+                    if key in fp.read():
+                        return True
+            except FileNotFoundError:
+                continue
+            except Exception:
+                return True
+        return False
 
     def _agent_hist_push(self, base, key, delta):
         """지난 날 하나의 빠진 시간을 백엔드에 세션 한 줄로 넣는다 (스레드).
@@ -14270,6 +14597,9 @@ class Mascot:
 
     def _agent_hist_tick(self):
         """받아 온 것을 그리기 루프에서 기록에 넣는다 (스레드 분리)."""
+        if self._ahist_again and time.time() >= self._ahist_again:
+            self._ahist_again = 0.0
+            self._agent_hist_sync()
         while self._ahist_q:
             self._agent_hist_put(self._ahist_q.pop(0))
 
@@ -16671,16 +17001,20 @@ class Mascot:
             return
         prev9 = self.day_key
         auto9 = None
-        if prev9 and self._today_secs() >= 60:
+        done9 = self._today_secs()
+        if self._carry and self._carry[0] == prev9:
+            done9 = max(done9, self._carry[1])     # 꺼진 채 날을 넘겼다
+        self._carry = None
+        if prev9 and done9 >= 60:
             # 깜빡하고 '작업 종료'를 안 누른 채 06시를 넘겼다 — 브리핑을
             # 대신 띄우고 어제 날짜로 도장판에 남긴다 (요청).
             # **기록에 넣기 전에** 값을 찍어야 한다 (지뢰 28) — _hist_add 가
             # 이번 세션 몫을 0 으로 되돌린다.
-            if (self._today_secs() >= self.AUTO_BRIEF_MIN
+            if (done9 >= self.AUTO_BRIEF_MIN
                     and str(self.us.get("end_day") or "") != prev9):
-                auto9 = self._safe_str(self._brief_data, prev9) or None
+                auto9 = self._safe_str(self._brief_data, prev9, done9) or None
             # 지난 하루를 그 날짜로 남긴다 (기록은 덮어쓰기라 겹치지 않는다)
-            self._safe("history", self._hist_add, prev9)
+            self._safe("history", self._hist_add, prev9, done9)
         # 뽀모도로 카운터는 날짜 도장이 있어 위의 '1분 이상' 문과 무관하게
         # 옮긴다 — 경계를 꺼진 채 넘기면 _today_secs 가 0이라 어제
         # 뽀모도로가 통째로 사라졌다 (월요일 세트 사건).
@@ -16718,7 +17052,7 @@ class Mascot:
             # (작업 종료도 같은 길로 연다).
             self.root.after(1200, lambda: self._safe(
                 "auto_brief", self._open_briefing, prev9, auto9))
-            self._say("새 작업일이 시작됐어요. 어제 브리핑을 남겨 둘게요",
+            self._say("새 작업일이 시작됐어요. 지난 작업 브리핑을 남겨 둘게요",
                       6.0)
 
     AUTO_BRIEF_MIN = 600     # 이만큼(초)은 일한 날만 스스로 브리핑을 띄운다
@@ -17107,7 +17441,13 @@ class Mascot:
                 return self._own_tick(now, idle)
             if self._ws_lost:         # 기존 타이머가 돌아왔다 — 다시 따라간다
                 self._ws_lost = False
-            self.work_secs = float(d.get("total", 0))
+            # 지난 작업일 몫이면 오늘 일한 시간이 아니다 — 0 으로 본다.
+            # 에이전트가 어제 세션을 복구해 들고 있는 동안 그 누적이 오늘
+            # 기록·카드 기준점에 박혀, 카드가 0초에 몇 시간씩 굳었다 (11/12).
+            # 날짜를 안 싣는 옛 에이전트는 예전처럼 그대로 따른다.
+            day9 = d.get("day")
+            self.work_secs = (float(d.get("total", 0))
+                              if not day9 or day9 == self._my_workday() else 0.0)
             if d.get("active"):
                 state = "work"
             elif d.get("idle") or idle >= self.idle_thr:
@@ -17548,55 +17888,6 @@ class Mascot:
         if state == "other":
             return DOT_OTHER, "딴짓 중"
         return DOT_OFF, "쉬는 중"
-
-    def _draw_clock(self, cx, cy, R, now):
-        """아날로그 시계 + 작업한 시간을 방사형 선으로(기존 '작업 흔적' 방식).
-
-        작업한 분마다 중심→가장자리 방향으로 선 하나(오전=연한색/오후=진한색).
-        연속 작업이면 부채꼴처럼 촘촘히 채워지고, 안 한 시간대는 비어 있다.
-        """
-        c = self.canvas
-        cd = self.card
-        am_col = cd.get("arc_am", "#f4c9dd")     # 오전 = 연한 분홍
-        pm_col = cd.get("arc_pm", "#e493bd")     # 오후 = 진한 분홍
-        # 바탕
-        self._oval(c, cx - R, cy - R, cx + R, cy + R,
-                      fill=cd["bg"], outline=cd["border"], width=2)
-        # 작업한 분 = 방사형 선 (12시간 다이얼 위치)
-        Rf = R - 3
-        seen = set()
-        for m in ((self._ws_data or {}).get("act") or []):
-            lt = time.localtime(m * 60)
-            pos = (lt.tm_hour % 12) * 60 + lt.tm_min
-            key = (pos, lt.tm_hour < 12)
-            if key in seen:
-                continue
-            seen.add(key)
-            a = math.radians(pos / 720 * 360 - 90)
-            col = am_col if lt.tm_hour < 12 else pm_col
-            c.create_line(cx, cy, cx + Rf * math.cos(a), cy + Rf * math.sin(a),
-                          fill=col, width=1)
-        # 시각 눈금
-        for i in range(12):
-            a = math.radians(i * 30 - 90)
-            big = i % 3 == 0
-            r2 = R - (8 if big else 5)
-            c.create_line(cx + (R - 3) * math.cos(a), cy + (R - 3) * math.sin(a),
-                          cx + r2 * math.cos(a), cy + r2 * math.sin(a),
-                          fill=cd["sub"], width=2 if big else 1)
-        lt = time.localtime(now)
-        hh = lt.tm_hour % 12 + lt.tm_min / 60
-        mm = lt.tm_min + lt.tm_sec / 60
-
-        def hand(frac, length, width, color):
-            a = math.radians(frac * 360 - 90)
-            c.create_line(cx, cy, cx + length * math.cos(a), cy + length * math.sin(a),
-                          width=width, fill=color, capstyle="round")
-
-        hand(hh / 12, R * 0.46, 3, cd["text"])
-        hand(mm / 60, R * 0.66, 2, cd["text"])
-        hand(lt.tm_sec / 60, R * 0.76, 1, cd["fill"])
-        self._oval(c, cx - 2.5, cy - 2.5, cx + 2.5, cy + 2.5, fill=cd["fill"], outline="")
 
     # ── 귀여운 이벤트: 말풍선 · 혼잣말 · 클릭 반응 · 반려동물 · 축하 ──────
     PET_RISE, PET_HOLD, PET_FALL = 0.5, 6.0, 0.5
@@ -18199,6 +18490,7 @@ class Mascot:
         명령 파일은 기존 타이머가 읽어 갈 때까지 남아 있으므로, 지금 꺼져
         있어도 다음에 켜질 때 기록된다.
         """
+        self._safe("ws_ev", self._ws_event, "end")
         if self.ws_path is not None:
             solo = (max(0, int(self.work_secs - self._solo_from))
                     if self._ws_lost else 0)
@@ -19446,7 +19738,7 @@ class Mascot:
             prev = name
         return self.MILESTONES[-1][1], None, self.MILESTONES[-1][0], 1.0
 
-    def _brief_data(self, day=None):
+    def _brief_data(self, day=None, secs=None):
         """브리핑에 그릴 값 한 벌. 기록에 넣기 전에 찍어 둔다.
 
         `day` 를 주면 그 작업일 기준으로 뽑는다 — 06시를 넘겨 스스로
@@ -19454,7 +19746,8 @@ class Mascot:
         않는다.
         """
         s = self.stat
-        total = int(self._today_secs())     # 카드의 누적이 아니라 '오늘'
+        # 카드의 누적이 아니라 '오늘'. 꺼진 채 날을 넘겼으면 넘겨받은 값
+        total = int(self._today_secs() if secs is None else secs)
         goal = max(float(self.us.get("goal_hours", 6)), 0.5) * 3600
         days = self._hist_load() if self.cfg.get("history") else {}
         today = str(day or "") or self._session_day()
@@ -19537,18 +19830,16 @@ class Mascot:
 
         # ── 색: 큰 면은 옅게, 글자·테두리는 진하게 ──────────────────────
         base = cd.get("fill", CARD_FILL)
-        W_INK = self._shade(base, 0.30)       # 작업 (캐릭터 색)
-        W_FIL = self._tint(base, 0.45)
         # 시계는 링을 하나만 쓴다. 오전·오후는 자리가 아니라 색으로 가른다 —
         # 오전은 테마색의 파스텔, 오후는 그보다 진한 색.
-        AM_INK = self._tint(W_INK, 0.72)   # 오전 — 옅은 칠
-        PM_INK = self._tint(W_INK, 0.38)   # 오후 — 진한 칠
-        A_INK, A_FIL = "#c57f1e", "#ffddb0"   # 딴짓
-        R_INK, R_FIL = "#2a9d8a", "#beede0"   # 휴식
+        AM_INK = self._tint(base, 0.62)    # 오전 — 옅은 칠
+        PM_INK = base                      # 오후 — 진한 칠
         LINE, SUB, TXT = cd["line"], cd["sub"], cd["text"]
 
         def hm(sec):
             sec = int(sec)
+            if sec >= 3600 and sec % 3600 < 60:
+                return "%d시간" % (sec // 3600)
             if sec >= 3600:
                 return "%d시간 %d분" % (sec // 3600, sec % 3600 // 60)
             return "%d분" % (sec // 60)
@@ -19562,17 +19853,19 @@ class Mascot:
         show_dist = d["traced"] and (d["cum"] > 0 or d["dist"] > 0)
 
         # ── 창 크기: 화면에 안 들어가면 통째로 줄인다 ──────────────────
-        H0 = 758 if show_dist else 674
+        # 두 칸으로 놓는다 (2026-12-23) — 정보는 예전 그대로 다 있고 키만 낮다
+        HERO, RA, RB = 142, 190, 152
+        H0 = HERO + 12 + RA + 12 + RB + 14 + 42 + 18
         sh = self._screen_h()
         k = min(1.0, (sh * 0.92) / max(self._ui(H0), 1))
 
         def u(px):
             return int(round(self._ui(px) * k))
 
-        def f(size, bold=False):
+        def f(size, bold=True):
             return self._uf(max(6, int(round(size * k))), bold)
 
-        W, PAD = u(400), u(18)
+        W, PAD, GAP = u(664), u(18), u(12)
         H = u(H0)
         win = tk.Toplevel(self.root)
         self._keep_front(win, focus=False)
@@ -19584,6 +19877,9 @@ class Mascot:
         cv = tk.Canvas(win, width=W, height=H, bg=cd["panel"],
                        highlightthickness=0)
         cv.pack()
+        self._chrome_setup(win, cv, band=lambda: u(HERO), on_close=win.destroy)
+        if getattr(win, "_chrome", None):
+            win._chrome["fixed"] = True
 
         def rr(x0, y0, x1, y1, r, **kw):
             # 매끈한 둥근 판 (Tk 다각형은 계단진다 — 제보). 실패하면 Tk 로.
@@ -19595,51 +19891,77 @@ class Mascot:
                    x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
             return cv.create_polygon(pts, smooth=True, **kw)
 
-        def card(y0, h):
-            rr(PAD, y0, W - PAD, y0 + h, u(16), fill=cd["bg"],
-               outline=LINE, width=1)
-            return y0 + h
+        def card(x0, y0, x1, h):
+            rr(x0, y0, x1, y0 + h, u(14), fill=cd["bg"], outline="")
 
-        def pill(x0, y0, txt, fg, bg, pad=None):
-            pad = u(9) if pad is None else pad
-            tw = self._mw(txt, f(8, True))
-            x1 = x0 + tw + pad * 2
-            rr(x0, y0, x1, y0 + u(21), u(10), fill=bg, outline="")
-            cv.create_text((x0 + x1) / 2, y0 + u(11), text=txt,
-                           font=f(8, True), fill=fg)
-            return x1
+        def tx9(x, y, txt, size=9, col=None, anchor="w", bold=True, room=None):
+            """글자 한 줄 — room 을 주면 그 폭에 들어갈 때까지 줄인다."""
+            n = max(6, int(round(size * k)))
+            fn = self._uf(n, bold)
+            while room and n > 6 and self._mw(txt, fn) > room:
+                n -= 1
+                fn = self._uf(n, bold)
+            cv.create_text(x, y, anchor=anchor, text=txt, font=fn, fill=col or TXT)
+            return self._mw(txt, fn)
 
-        y = u(16)
+        # ── 머리 — 날짜 · 시간(가장 크게) · 목표 · 내 캐릭터 ────────────
+        if not self._glass:
+            cv.create_rectangle(0, 0, W, u(HERO), fill=cd["hero"], outline="")
+        ph9 = None
+        try:
+            ph9 = self._seat_photo(self.char, u(HERO - 10), hard=False)
+        except Exception:
+            self._log_error("brief_seat")
+        if ph9 is not None:
+            win._seat9 = ph9
+            cv.create_image(W - u(22), u(HERO), image=ph9, anchor="se")
+        hx = u(26)
+        try:
+            tm9 = time.strptime(d["day"], "%Y-%m-%d")
+            day_s = "%d월 %d일 %s요일" % (tm9.tm_mon, tm9.tm_mday,
+                                       "월화수목금토일"[tm9.tm_wday])
+        except Exception:
+            day_s = str(d["day"])
+        tx9(hx, u(25), "%s · %s" % (day_s, self.cfg.get("name", self.char)), 9)
+        tx9(hx, u(48), "오늘도 수고했어요", 13)
+        tw9 = tx9(hx, u(84), hm(d["total"]), 24, bold=2)
+        # 시간 옆 — 어제와 견준 값, 이어 온 날
+        chips = []
+        if d["yday"]:
+            gap = d["total"] - d["yday"]
+            chips.append("어제보다 %s%s" % ("+" if gap >= 0 else "-", hm(abs(gap))))
+        if d["streak"] >= 2:
+            chips.append("%d일 연속" % d["streak"])
+        cx9 = hx + tw9 + u(14)
+        for txt in chips:
+            cw = self._mw(txt, f(8)) + u(18)
+            if cx9 + cw > W - u(170):
+                break
+            rr(cx9, u(75), cx9 + cw, u(97), u(11), fill=cd["bg"], outline="")
+            cv.create_text(cx9 + cw / 2, u(86), text=txt, font=f(8), fill=TXT)
+            cx9 += cw + u(6)
+        bx0, bx1, by = hx, hx + u(300), u(115)
+        rr(bx0, by, bx1, by + u(9), u(4), fill=self._mix(cd["hero"], TXT, 0.14)
+           if not self._glass else cd["track"], outline="")
+        fw = (bx1 - bx0) * max(0.0, min(d["pct"] / 100.0, 1.0))
+        if fw > u(6):
+            rr(bx0, by, bx0 + fw, by + u(9), u(4), fill=TXT, outline="")
+        tx9(bx1 + u(12), by + u(5), "목표 %s의 %d%%" % (hm(d["goal"]), d["pct"]), 9)
+        self._chrome_draw(win, cv, W - u(20), u(19), dir=-1, r=u(9))
 
-        # ── 머리글 ─────────────────────────────────────────────────────
-        ex, ey = PAD + u(3), y + u(6)
-        self._poly_soft(cv, ex, ey + u(15), ex + u(5), ey, ex + u(13), ey + u(13),
-                        fill=W_FIL, outline=W_INK, width=max(1, u(2)))
-        self._poly_soft(cv, ex + u(28), ey + u(15), ex + u(23), ey,
-                        ex + u(15), ey + u(13),
-                        fill=W_FIL, outline=W_INK, width=max(1, u(2)))
-        rr(ex - u(1), ey + u(10), ex + u(29), ey + u(23), u(6),
-           fill=cd["bg"], outline=W_INK, width=max(1, u(2)))
-        for dx in (u(8), u(20)):
-            self._oval(cv, ex + dx - u(2), ey + u(15), ex + dx + u(2), ey + u(19),
-                           fill=W_INK, outline="")
-        tx = PAD + u(40)
-        cv.create_text(tx, y + u(9), anchor="w", text="오늘도 수고했어요",
-                       font=f(12, True), fill=TXT)
-        cv.create_text(tx, y + u(28), anchor="w",
-                       text="%s · %s 작업일" % (self.cfg.get("name", self.char), d["day"]),
-                       font=f(9, True), fill=SUB)
-        # 오른쪽 알약(목표·연속)은 아래에서 오른쪽 끝을 알고 나서 그린다
-        head_y = y + u(6)
-        y += u(48)
+        COL = (W - PAD * 2 - GAP) / 2.0
+        LX0, LX1 = PAD, PAD + COL
+        RX0, RX1 = LX1 + GAP, W - PAD
+        IN = u(16)                             # 카드 안쪽 여백
+        y = u(HERO) + GAP
 
-        # ── 시계 카드 ──────────────────────────────────────────────────
-        card(y, u(178))
+        # ── 언제 그렸나 — 시계 ─────────────────────────────────────────
+        card(LX0, y, LX1, u(RA))
         # 워크스페이스의 '작업 흔적' 시계와 같은 모양에서 바깥 링만 뺐다.
         # 평범한 시계 얼굴(눈금 + 12·3·6·9) 위에, 작업한 시간대를 안쪽에
         # 부채꼴로 칠한다. 오전은 옅게, 오후는 진하게 — 색으로만 가른다.
-        R = u(62)
-        ccx, ccy = PAD + u(16) + R, y + u(89)
+        R = u(68)
+        ccx, ccy = LX0 + IN + R, y + u(16) + R
         r_face = R - u(5)
         ts = d["last"] or time.time()          # 바늘은 일을 끝낸 시각에
         lt = time.localtime(ts)
@@ -19687,7 +20009,7 @@ class Mascot:
                       (max(1, u(2)) if major else 1) * S)
             for frac, ln, col, wd in (((lt.tm_hour % 12 + lt.tm_min / 60) / 12,
                                        0.42, TXT, u(5)),
-                                      (lt.tm_min / 60.0, 0.62, PM_INK, u(3))):
+                                      (lt.tm_min / 60.0, 0.62, cd["deep"], u(3))):
                 a = math.radians(90 - frac * 360)
                 rline(c9, c9, c9 + math.cos(a) * R * ln * S,
                       c9 - math.sin(a) * R * ln * S, col, max(2, wd) * S)
@@ -19717,7 +20039,7 @@ class Mascot:
                                   style="pieslice", fill=wash, outline="")
             for frac, ln, col, wd in (((lt.tm_hour % 12 + lt.tm_min / 60) / 12,
                                        0.42, TXT, u(5)),
-                                      (lt.tm_min / 60.0, 0.62, PM_INK, u(3))):
+                                      (lt.tm_min / 60.0, 0.62, cd["deep"], u(3))):
                 a = math.radians(90 - frac * 360)
                 cv.create_line(ccx, ccy, ccx + math.cos(a) * R * ln,
                                ccy - math.sin(a) * R * ln,
@@ -19727,186 +20049,168 @@ class Mascot:
             cv.create_text(ccx + math.cos(a) * (R - u(25)),
                            ccy - math.sin(a) * (R - u(25)),
                            text=lab, font=f(10, True), fill=TXT)
-        lx = ccx - u(30)
-        self._oval(cv, lx, y + u(160), lx + u(7), y + u(167), fill=AM_INK, outline="")
-        cv.create_text(lx + u(11), y + u(163), anchor="w", text="오전",
-                       font=f(8, True), fill=SUB)
-        self._oval(cv, lx + u(36), y + u(160), lx + u(43), y + u(167),
-                       fill=PM_INK, outline="")
-        cv.create_text(lx + u(47), y + u(163), anchor="w", text="오후",
-                       font=f(8, True), fill=SUB)
-
-        rx = PAD + u(150)
-        cv.create_text(rx, y + u(22), anchor="w", text="작업 시간",
-                       font=f(9, True), fill=SUB)
-        cv.create_text(rx, y + u(48), anchor="w", text=hm(d["total"]),
-                       font=f(20, True), fill=W_INK)
-        rows = [("시작 · 마지막", "%s – %s" % (clock_t(d["first"]), clock_t(d["last"])), TXT),
-                ("최장 집중", hm(d["best"]), W_INK),
-                ("집중 구간", "%d회" % d["runs"], TXT)]
-        if d["yday"]:
-            gap = d["total"] - d["yday"]
-            rows.append(("어제보다", "%s%s" % ("+" if gap >= 0 else "-", hm(abs(gap))),
-                         R_INK if gap >= 0 else SUB))
-        ry = y + u(84)
-        for lab, val, col in rows:
-            cv.create_text(rx, ry, anchor="w", text=lab, font=f(9, True), fill=SUB)
-            cv.create_text(W - PAD - u(14), ry, anchor="e", text=val,
-                           font=f(9, True), fill=col)
-            ry += u(23)
-        # 머리글 오른쪽 알약 — 오른쪽 끝에서부터 왼쪽으로 붙인다
-        px = W - PAD
-        chips = [("목표 %d%%" % d["pct"], R_INK, R_FIL)]
-        if d["streak"] >= 2:
-            chips.append(("%d일 연속" % d["streak"], W_INK, W_FIL))
-        for txt, fg, bg in chips:
-            tw = self._mw(txt, f(8, True)) + u(18)
-            pill(px - tw, head_y, txt, fg, bg)
-            px -= tw + u(6)
-        y += u(178) + u(10)
+        lx, ly = ccx - u(38), y + u(RA) - u(17)
+        for lab, col in (("오전", AM_INK), ("오후", PM_INK)):
+            self._oval(cv, lx, ly - u(4), lx + u(8), ly + u(4), fill=col, outline="")
+            tx9(lx + u(13), ly, lab, 8, SUB)
+            lx += u(44)
+        rx = ccx + R + u(20)
+        rows = [("시작 – 마지막", "%s – %s" % (clock_t(d["first"]), clock_t(d["last"]))),
+                ("최장 집중", hm(d["best"])),
+                ("집중 구간", "%d번" % d["runs"])]
+        if d["total"] > 60 and d["strokes"]:
+            rows.append(("분당", "%d획" % round(d["strokes"] / (d["total"] / 60.0))))
+        step = (u(RA) - u(26)) / 4.0
+        ry = y + u(13)
+        for lab, val in rows:
+            tx9(rx, ry + u(9), lab, 8, SUB)
+            tx9(rx, ry + u(26), val, 10, room=LX1 - rx - u(8))
+            ry += step
 
         # ── 하루의 구성 ────────────────────────────────────────────────
-        card(y, u(92))
-        cv.create_text(PAD + u(14), y + u(18), anchor="w", text="하루의 구성",
-                       font=f(9, True), fill=SUB)
-        segs = [("작업", d["total"], W_FIL, W_INK), ("딴짓", d["other"], A_FIL, A_INK),
-                ("휴식", d["idle"], R_FIL, R_INK)]
+        h1 = u(100)
+        card(RX0, y, RX1, h1)
+        tx9(RX0 + IN, y + u(20), "하루의 구성", 10)
+        segs = [("작업", d["total"], base, cd["on"]),
+                ("딴짓", d["other"], "#f2cf96", cd["text"]),
+                ("휴식", d["idle"], "#bfe0d6", cd["text"])]
         tot = max(sum(v for _, v, _, _ in segs), 1)
-        bx0, bx1 = PAD + u(14), W - PAD - u(14)
-        bw, by0 = bx1 - bx0, y + u(32)
+        bx0, bx1 = RX0 + IN, RX1 - IN
+        bw, by0 = bx1 - bx0, y + u(37)
         cx = bx0
         for name, v, fil, ink in segs:
             wdt = bw * v / tot
             if wdt < 1:
                 continue
-            rr(cx, by0, cx + max(wdt - u(3), u(4)), by0 + u(30), u(7),
-               fill=fil, outline=ink, width=max(1, u(2)))
-            if wdt > u(34):
-                cv.create_text(cx + wdt / 2 - u(2), by0 + u(15),
+            rr(cx, by0, cx + max(wdt - u(3), u(5)), by0 + u(26), u(7),
+               fill=fil, outline="")
+            if wdt > u(36):
+                cv.create_text(cx + wdt / 2 - u(2), by0 + u(13),
                                text="%d%%" % round(v * 100.0 / tot),
-                               font=f(8, True), fill=ink)
+                               font=f(8), fill=ink)
             cx += wdt
-        lgx = bx0
+        lgx, lgy = bx0, y + u(82)
         for name, v, fil, ink in segs:
-            self._oval(cv, lgx, y + u(72), lgx + u(7), y + u(79), fill=ink, outline="")
-            txt = "%s %s" % (name, hm(v))
-            cv.create_text(lgx + u(11), y + u(75), anchor="w", text=txt,
-                           font=f(9), fill=TXT)
-            lgx += self._mw(txt, f(9)) + u(24)
-        y += u(92) + u(10)
+            self._oval(cv, lgx, lgy - u(4), lgx + u(8), lgy + u(4), fill=fil, outline="")
+            lgx += u(12) + tx9(lgx + u(12), lgy, "%s %s" % (name, hm(v)), 8,
+                               room=bw / 3.0 - u(14)) + u(10)
 
-        # ── 오늘의 흔적 (타일 4개) ─────────────────────────────────────
+        # ── 오늘의 흔적 ────────────────────────────────────────────────
+        y2 = y + h1 + GAP
+        h2 = u(RA) - h1 - GAP
+        card(RX0, y2, RX1, h2)
         if d["traced"]:
-            tiles = [("그린 선", "%s획" % format(d["strokes"], ","), W_INK),
-                     ("클릭", format(d["clicks"], ","), TXT),
-                     ("되돌리기", format(d["undo"], ","), TXT),
-                     ("그린 거리", dist_s(d["dist"]), TXT)]
+            tiles = [("그린 선", "%s획" % format(d["strokes"], ",")),
+                     ("클릭", format(d["clicks"], ",")),
+                     ("되돌리기", format(d["undo"], ",")),
+                     ("그린 거리", dist_s(d["dist"]))]
         else:
-            tiles = [("그린 선", "%s획" % format(d["strokes"], ","), W_INK),
-                     ("키 입력", format(d["keys"], ","), TXT),
-                     ("집중 구간", "%d회" % d["runs"], TXT),
-                     ("목표", "%d%%" % d["pct"], TXT)]
-        tw = (W - PAD * 2 - u(9) * 3) / 4.0
-        for i, (lab, val, col) in enumerate(tiles):
-            tx0 = PAD + i * (tw + u(9))
-            rr(tx0, y, tx0 + tw, y + u(64), u(12), fill=cd["soft"], outline="")
-            cv.create_text(tx0 + u(11), y + u(18), anchor="w", text=lab,
-                           font=f(8, True), fill=SUB)
-            cv.create_text(tx0 + u(11), y + u(43), anchor="w", text=val, fill=col,
-                           font=self._fit(val, int(14 * k), tw - u(20), True))
-        y += u(64) + u(10)
+            tiles = [("그린 선", "%s획" % format(d["strokes"], ",")),
+                     ("키 입력", format(d["keys"], ",")),
+                     ("집중 구간", "%d번" % d["runs"]),
+                     ("목표", "%d%%" % d["pct"])]
+        tw = (RX1 - RX0 - IN) / 4.0
+        for i, (lab, val) in enumerate(tiles):
+            tx0 = RX0 + IN + i * tw
+            if i:
+                cv.create_line(tx0 - u(9), y2 + u(18), tx0 - u(9), y2 + h2 - u(18),
+                               fill=LINE, width=max(1, u(1)))
+            tx9(tx0, y2 + h2 / 2.0 - u(13), lab, 8, SUB)
+            tx9(tx0, y2 + h2 / 2.0 + u(10), val, 13, room=tw - u(14))
+        y += u(RA) + GAP
 
-        # ── 누적 그린 거리 마일스톤 ────────────────────────────────────
+        # ── 누적 그린 거리 · 레벨 ──────────────────────────────────────
+        wx0 = LX0
         if show_dist:
-            card(y, u(74))
+            wx0 = RX0
+            card(LX0, y, LX1, u(RB))
             prev, nxt, nxt_m, prog = self._milestone(d["cum"])
-            cv.create_text(PAD + u(14), y + u(18), anchor="w",
-                           text="누적 그린 거리", font=f(9, True), fill=SUB)
-            right = dist_s(d["cum"])
+            tx9(LX0 + IN, y + u(20), "누적 그린 거리", 10)
+            tx9(LX0 + IN, y + u(48), dist_s(d["cum"]), 16, bold=2)
             if nxt:
-                right += "  /  %s %s" % (nxt, dist_s(nxt_m))
-            cv.create_text(W - PAD - u(14), y + u(18), anchor="e", text=right,
-                           font=f(9, True), fill=TXT)
-            tx0, tx1, ty = PAD + u(14), W - PAD - u(14), y + u(38)
-            rr(tx0, ty, tx1, ty + u(10), u(5), fill=cd["track"], outline="")
+                tx9(LX1 - IN, y + u(50), "%s %s" % (nxt, dist_s(nxt_m)), 9, SUB, "e")
+            tx0, tx1, ty = LX0 + IN, LX1 - IN, y + u(70)
+            rr(tx0, ty, tx1, ty + u(9), u(4), fill=cd["track"], outline="")
             fw = (tx1 - tx0) * max(0.0, min(prog, 1.0))
             if fw > u(6):
-                rr(tx0, ty, tx0 + fw, ty + u(10), u(5), fill=W_FIL, outline=W_INK,
-                   width=max(1, u(1)))
-            cv.create_text(tx0, y + u(60), anchor="w",
-                           text=("%s 통과" % prev) if prev else "첫 목표를 향해",
-                           font=f(8, True), fill=SUB)
+                rr(tx0, ty, tx0 + fw, ty + u(9), u(4), fill=base, outline="")
+            tx9(tx0, y + u(93), ("%s 통과" % prev) if prev else "첫 목표를 향해", 8, SUB)
             if nxt:
-                cv.create_text(tx1, y + u(60), anchor="e",
-                               text="%s까지 %s" % (nxt, dist_s(max(nxt_m - d["cum"], 0))),
-                               font=f(8, True), fill=SUB)
-            y += u(74) + u(10)
+                tx9(tx1, y + u(93), "%s까지 %s" % (nxt, dist_s(max(nxt_m - d["cum"], 0))),
+                    8, SUB, "e")
+            if self.cfg.get("level", True):
+                cv.create_line(tx0, y + u(110), tx1, y + u(110), fill=LINE,
+                               width=max(1, u(1)))
+                lvw = tx9(tx0, y + u(131), "Lv.%d" % self._level(), 10)
+                tx9(tx0 + lvw + u(8), y + u(131), self._title() or "", 9, SUB)
+                left9 = 3600.0 - (self.lv_secs % 3600.0)
+                tx9(tx1, y + u(131), "다음 레벨까지 %s" % hm(max(60, left9)), 9,
+                    anchor="e")
 
         # ── 최근 7일 ───────────────────────────────────────────────────
-        card(y, u(132))
-        cv.create_text(PAD + u(14), y + u(18), anchor="w", text="최근 7일",
-                       font=f(9, True), fill=SUB)
-        cv.create_text(W - PAD - u(14), y + u(18), anchor="e",
-                       text="합계 %s" % hm(d["week"]), font=f(9, True), fill=SUB)
-        gx0, gx1 = PAD + u(16), W - PAD - u(16)
-        base_y, plot = y + u(112), u(62)
-        top_v = max(max(v for _, v in d["last7"]), int(d["goal"]), 1) * 1.12
+        card(wx0, y, RX1, u(RB))
+        tx9(wx0 + IN, y + u(20), "최근 7일", 10)
+        tx9(RX1 - IN, y + u(20), "합계 %s" % hm(d["week"]), 9, SUB, "e")
+        gx0, gx1 = wx0 + IN, RX1 - IN
+        base_y, plot = y + u(RB) - u(27), u(68)
+        top_v = max(max(v for _, v in d["last7"]), int(d["goal"]), 1) * 1.16
         slot = (gx1 - gx0) / 7.0
         gy = base_y - plot * (d["goal"] / top_v)
-        cv.create_line(gx0, gy, gx1, gy, fill=LINE, width=1, dash=(3, 3))
-        cv.create_text(gx0, gy - u(8), anchor="w", text="목표 %s" % hm(d["goal"]),
-                       font=f(7, True), fill=SUB)
+        cv.create_line(gx0, gy, gx1, gy, fill=cd["sub"], width=1, dash=(2, 4))
         for i, (key, v) in enumerate(d["last7"]):
             cxx = gx0 + slot * i + slot / 2
             today = i == 6
-            bw2 = min(slot - u(8), u(34))
+            bw2 = min(slot - u(10), u(30))
             if v <= 0:
-                cv.create_line(cxx - bw2 / 2, base_y, cxx + bw2 / 2, base_y,
-                               fill=LINE, width=max(2, u(3)), capstyle="round")
+                rr(cxx - bw2 / 2, base_y - u(4), cxx + bw2 / 2, base_y, u(2),
+                   fill=cd["track"], outline="")
             else:
-                bh = max(u(4), plot * v / top_v)
+                bh = max(u(6), plot * v / top_v)
                 rr(cxx - bw2 / 2, base_y - bh, cxx + bw2 / 2, base_y, u(6),
-                   fill=W_FIL if today else cd["soft"],
-                   outline=W_INK if today else LINE, width=max(1, u(2)) if today else 1)
-                cv.create_text(cxx, base_y - bh - u(9),
-                               text="%.1fh" % (v / 3600.0), font=f(8, True),
-                               fill=W_INK if today else SUB)
+                   fill=base if today else self._mix(cd["track"], base, 0.30),
+                   outline="")
+                vs = "%.1f" % (v / 3600.0)
+                vw = self._mw(vs, f(8)) / 2.0 + u(3)
+                vy = base_y - bh - u(9)
+                if abs(vy - gy) < u(8):          # 목표 점선이 숫자를 긋지 않게
+                    cv.create_rectangle(cxx - vw, gy - u(2), cxx + vw, gy + u(2),
+                                        fill=cd["bg"], outline="")
+                cv.create_text(cxx, vy, text=vs, font=f(8), fill=TXT if today else SUB)
             lab = "오늘" if today else "월화수목금토일"[time.strptime(key, "%Y-%m-%d").tm_wday]
-            cv.create_text(cxx, base_y + u(11), text=lab, font=f(8, True),
-                           fill=W_INK if today else SUB)
-        y += u(132) + u(10)
-
-        # ── 페이스 한 줄 ───────────────────────────────────────────────
-        if d["total"] > 60 and d["strokes"]:
-            per = d["strokes"] / (d["total"] / 60.0)
-            cv.create_text(PAD + u(4), y + u(8), anchor="w",
-                           text="분당 %d획 · 집중 구간 %d번으로 나눠 그렸어요"
-                                % (round(per), max(d["runs"], 1)),
-                           font=f(9, True), fill=SUB)
-        y += u(24)
+            cv.create_text(cxx, base_y + u(13), text=lab, font=f(8),
+                           fill=TXT if today else SUB)
+        glab = "목표 %s" % hm(d["goal"])
+        gw = self._mw(glab, f(7))
+        if max((v for _, v in d["last7"][:2]), default=0) < d["goal"] * 0.6:
+            cv.create_rectangle(gx0 - 1, gy - u(6), gx0 + gw + u(4), gy + u(6),
+                                fill=cd["bg"], outline="")
+            cv.create_text(gx0, gy, anchor="w", text=glab, font=f(7), fill=SUB)
+        y += u(RB) + u(14)
 
         # ── 버튼 ───────────────────────────────────────────────────────
         def reset_and_close():
             self._timer_restart_card()
             win.destroy()
 
-        gap = u(12)
-        bwid = (W - PAD * 2 - gap) / 2
-        b1 = (PAD, y, PAD + bwid, y + u(42))
-        b2 = (PAD + bwid + gap, y, W - PAD, y + u(42))
-        rr(*b1, u(20), fill=cd["soft"], outline="")
+        b2 = (W - PAD - u(190), y, W - PAD, y + u(42))
+        b1 = (b2[0] - u(10) - u(130), y, b2[0] - u(10), y + u(42))
+        rr(*b1, u(13), fill=cd["bg"], outline=LINE, width=max(1, u(1)))
         cv.create_text((b1[0] + b1[2]) / 2, y + u(21), text="새로 시작",
-                       font=f(10, True), fill=SUB)
-        rr(*b2, u(20), fill=W_INK, outline="")
+                       font=f(10), fill=TXT)
+        rr(*b2, u(13), fill=base, outline="")
         cv.create_text((b2[0] + b2[2]) / 2, y + u(21), text="닫기",
-                       font=f(10, True), fill="#ffffff")
+                       font=f(11), fill=cd["on"])
 
         def on_click(e):
+            if self._chrome_press(win, e):
+                return
             if b1[0] <= e.x <= b1[2] and b1[1] <= e.y <= b1[3]:
                 reset_and_close()
             elif b2[0] <= e.x <= b2[2] and b2[1] <= e.y <= b2[3]:
                 win.destroy()
 
+        cv.bind("<B1-Motion>", lambda e: self._chrome_drag(win, e))
+        cv.bind("<ButtonRelease-1>", lambda _e: self._chrome_release(win))
         cv.bind("<Button-1>", on_click)
         win.bind("<Escape>", lambda _e: win.destroy())
         self._place_near(win, u(60), u(120))
@@ -20170,6 +20474,7 @@ class Mascot:
                 return
             keep = [g for g in got if isinstance(g, dict) and g.get("notes")]
             _save_json(os.path.join(self.state_dir, self.NEWS_FILE), keep[-60:])
+            self._upd_unread_at = 0.0
         except Exception:
             pass
 
@@ -20225,6 +20530,7 @@ class Mascot:
         link = ({"url": url, "label": str(got.get("label") or "새 버전 받기")}
                 if url.startswith("https://") else None)
         _update_log_add(self.state_dir, ver, notes, link)
+        self._upd_unread_at = 0.0          # 빨간 점을 그 자리에서 다시 센다
         try:
             _save_json(seen_path, {"version": ver})
         except Exception:
@@ -20787,7 +21093,7 @@ class Mascot:
         반영해야 어느 컴퓨터에서든 적당한 크기로 보인다.
         """
         n = max(7, round(size * getattr(self, "ui_k", 1.0)))
-        return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+        return ui_font(n, bold)
 
     def _ui(self, px):
         """별도 창의 치수(px)도 같은 배율로."""
@@ -20796,7 +21102,7 @@ class Mascot:
     def _cf(self, size, bold=False):
         """글자 크기 설정을 반영한 글꼴."""
         n = max(6, round(size * getattr(self, "font_k", 1.0)))
-        return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+        return ui_font(n, bold)
 
     TW_CACHE_MAX = 400           # 글자 폭 캐시 상한
 
@@ -20886,7 +21192,7 @@ class Mascot:
 
     @staticmethod
     def _cf_n(n, bold=False):
-        return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+        return ui_font(n, bold)
 
     LV_PAD = 4                   # 칭호 알약과 카드 윗변 사이 여백
 
@@ -21056,64 +21362,164 @@ class Mascot:
         c.create_line(bx, by, bx + math.cos(a2) * br * 0.42,
                       by + math.sin(a2) * br * 0.42, fill=col, width=2)
 
-    def _draw_lv_row(self, x0, x1, cy, band):
-        """카드 맨 윗줄 — 'Lv.42  선 긋는 사람'.
+    def _time_len(self, ch, font):
+        """시간 글자 한 자의 폭 — 그릴 때 쓰는 PIL 글꼴로 잰다."""
+        ck = ("t", ch, font)
+        w = self._tw_cache.get(ck)
+        if w is None:
+            f9 = self._pil_font(max(6, int(round(font[1] * self._tk_ppp()))), 2)
+            w = f9.getlength(ch) if f9 is not None else self._mw(ch, font)
+            self._tw_cache[ck] = w
+        return w
 
-        레벨은 진하게, 칭호는 옅게 해서 한 줄 안에서 위계를 준다. 둘을 한
-        덩어리로 보고 가운데에 놓는다 (가운데를 글자 사이에 맞추면 칭호
-        길이에 따라 좌우로 흔들린다).
+    def _time_cells(self, label, font):
+        """글자마다의 칸 폭 — 숫자는 모두 같은 폭 (1초마다 글자가 안 떨리게)."""
+        cell = max(self._time_len(ch, font) for ch in "0234568")
+        return [cell if ch.isdigit() else self._time_len(ch, font) for ch in label]
+
+    def _time_font(self, label, size, max_w):
+        """시간 글자 — 그 폭에 들어가는 가장 큰 글꼴."""
+        n = max(6, round(size * getattr(self, "font_k", 1.0)))
+        while n > 6 and sum(self._time_cells(label, ui_font(n, 2))) > max_w:
+            n -= 1
+        return ui_font(n, 2)
+
+    def _time_text(self, x, y, label, font, fill, hole=False):
+        """카드의 큰 시간 — 가장 굵은 글꼴을 PIL 로 구워 얹는다 (왼쪽 끝 x)."""
+        cells = self._time_cells(label, font)
+        px = max(6, int(round(font[1] * self._tk_ppp())))
+        f9 = None if self._glass else self._pil_font(px, 2)
+        if f9 is None:                          # 유리 카드 — 글자색을 판이 정한다
+            for ch, w in zip(label, cells):
+                self._gtext(self.canvas, x + w / 2.0, y, anchor="center", text=ch,
+                            font=font, fill=fill, on_glass=hole)
+                x += w
+            return
+        W9, H9 = int(sum(cells)) + 4, int(px * 1.3) + 2
+        im = Image.new("RGBA", (W9, H9), self._rgb_of(_dk_text(fill))[:3] + (0,))
+        d = ImageDraw.Draw(im)
+        cx = 2.0
+        for ch, w in zip(label, cells):
+            d.text((cx + w / 2.0, H9 / 2.0), ch, font=f9, fill=_dk_text(fill), anchor="mm")
+            cx += w
+        ph = self._tkimg(flat_on_key(im, self._rgb_of(self.card["bg"])[:3], floor=0,
+                                     cut=6), soft=im)
+        self._time_ph = ph                      # 캔버스는 이름만 든다 (지뢰 185)
+        self.canvas.create_image(int(round(x)) - 2, int(round(y - H9 / 2.0)), image=ph,
+                                 anchor="nw")
+
+    def _card_pill(self, x, cy, text, font, tone, anchor="w", h=None, k=0.74):
+        """카드 위의 이름표 알약 하나 (상태·칭호). 차지한 폭을 돌려준다.
+
+        tone 을 흰색에 k 만큼 섞은 옅은 바탕 + 진한 글자. 글자는 cy + INK_DY 에
+        그려지므로 알약도 그 중심에 맞춘다 (안 그러면 글자가 위로 쏠린다 · 제보).
+        """
+        c, cd = self.canvas, self.card
+        pad = 7
+        w = self._mw(text, font) + pad * 2
+        h = h or self._mh(font) + 3
+        bx = x - w if anchor == "e" else x
+        pcy = cy + INK_DY
+        col = self._mix(tone, "#ffffff", k)
+        put9 = None
+        if getattr(self, "_card_hole", False):
+            # 유리 카드 — 알약도 판에 진짜 알파로 (Tk 다각형은 계단진다)
+            pil9 = self._pill_pil(int(round(w)), int(round(h)), col)
+            if pil9 is not None:
+                put9 = self._pane_put(c, int(round(bx)),
+                                      int(round(pcy - h / 2)), pil9, "nw", "")
+        if put9 is None:
+            ph9 = self._soft_shape(w, h, h / 2.0, _dk(col), _dk(col), lw=0, pad=0,
+                                   key=cd["bg"]) if not self._glass else None
+            if ph9 is not None:
+                c.create_image(int(round(bx)), int(round(pcy - h / 2)),
+                               image=ph9, anchor="nw")
+            else:
+                self._rrect(bx, pcy - h / 2, bx + w, pcy + h / 2, h / 2,
+                            fill=col, outline="")
+        if self._dark:
+            # 알약이 **실제로 칠해지는 색**의 밝기로 글자색을 정한다 (지뢰 213)
+            tcol = (_DARK_BLACK if (_dk_lum(_dk(col)) or 0.0) > 0.5
+                    else _DARK_WHITE)
+        else:
+            tcol = cd["text"]
+        self._gtext(c, bx + pad, cy + INK_DY, anchor="w", text=text,
+                    font=font, fill=tcol, on_glass=False)      # 알약 위
+        return w
+
+    def _draw_lv_row(self, x0, x1, cy, band):
+        """카드 맨 윗줄 — 'Lv.42' 와 칭호 이름표.
+
+        둘을 한 덩어리로 보고 가운데에 놓는다 (가운데를 글자 사이에 맞추면
+        칭호 길이에 따라 좌우로 흔들린다). 자리가 모자라면 칭호가 줄어든다.
         """
         c, cd = self.canvas, self.card
         lv = "Lv.%d" % self._level()
         title = self._title()
-        gap, pad = 6, 6
-        # 알약의 좌우 여백까지 미리 빼고 글자 크기를 정한다. 안 그러면
-        # 글자는 들어가는데 알약이 카드 밖으로 삐져나온다.
+        gap, pad2 = 6, 14                       # 알약의 좌우 여백 합 (_card_pill)
         budget = (x1 - x0) - 28
         f1 = self._fit(lv, 9, budget * 0.42, True)
         w1 = self._mw(lv, f1)
-        room = budget - w1 - gap - pad * 2
-        f2 = self._fit(title, 8, max(room, 20), True) if title else f1
-        w2 = self._mw(title, f2) if title else 0
-        total = w1 + (gap + w2 + pad * 2 if title else 0)
-        sx = (x0 + x1) / 2 - total / 2
+        w2 = 0
+        if title:
+            f2 = self._fit(title, 8, max(budget - w1 - gap - pad2, 20), True)
+            w2 = gap + self._mw(title, f2) + pad2
+        sx = (x0 + x1) / 2 - (w1 + w2) / 2
         self._gtext(c, sx, cy + INK_DY, anchor="w", text=lv, font=f1,
                     fill=cd["text"], on_glass=getattr(self, "_card_hole", False))
         if title:
-            # 칭호는 다른 글자와 같은 모양이라 그냥 두면 묻힌다. 뒤에 옅은
-            # 알약을 깔아 '이건 이름표'라고 읽히게 한다. 테마색을 흰색에
-            # 섞어 캐릭터마다 어울리는 파스텔이 나온다.
-            bx = sx + w1 + gap
             # 알약이 카드 윗변에 딱 붙지 않게, 줄 높이 안에서 여백을 남긴다
             h = min(self._mh(f2) + 2, max(12, band - self.LV_PAD * 2))
-            # 글자는 cy + INK_DY 에 그려지므로(옆 레벨 글자와 한 줄로 맞춘
-            # 값이다) 알약도 그 중심에 맞춘다 — 안 그러면 칭호가 알약 안에서
-            # INK_DY 만큼 위로 쏠린다 (실측 1.5px, 제보).
-            pcy = cy + INK_DY
-            pill_col = self._mix("#ffffff", cd["fill"], 0.20)
-            put9 = None
-            if getattr(self, "_card_hole", False):
-                # 유리 카드 — 알약도 판에 진짜 알파로 (Tk 다각형은 계단진다)
-                pw9, ph9 = int(round(w2 + pad * 2)), int(round(h))
-                pil9 = self._pill_pil(pw9, ph9, pill_col)
-                if pil9 is not None:
-                    put9 = self._pane_put(c, int(round(bx)),
-                                          int(round(pcy - h / 2)), pil9, "nw", "")
-            if put9 is None:
-                self._rrect(bx, pcy - h / 2, bx + w2 + pad * 2, pcy + h / 2,
-                            h / 2, fill=pill_col, outline="")
-            if self._dark:
-                # 알약이 **실제로 칠해지는 색**(캔버스 도우미가 _dk 로 바꾼 뒤)의
-                # 밝기로 글자색을 정한다 — 준사처럼 알약이 밝게 뒤집히면 흰
-                # 글자가 묻힌다 (제보). 검정도 (r, r, r+1) 꼴 + keep 등록이라
-                # 굽는 길의 _dk_text 가 도로 흰색으로 돌리지 않는다.
-                tcol = (_DARK_BLACK if (_dk_lum(_dk(pill_col)) or 0.0) > 0.5
-                        else _DARK_WHITE)
-            else:
-                tcol = self._shade(cd["fill"], 0.35)
-            self._gtext(c, bx + pad, cy + INK_DY, anchor="w", text=title,
-                        font=f2, fill=tcol,
-                        on_glass=False)          # 알약 위
+            self._card_pill(sx + w1 + gap, cy, title, f2, cd["fill"], "w", h, 0.80)
+
+    def _dl_row(self):
+        """데드라인을 걸어 둔 동안 카드 맨 아래에 붙는 한 줄의 높이 (없으면 0)."""
+        try:
+            if not self.timer_on or not self.cfg.get("deadline"):
+                return 0
+            d = self.us.get("dl")
+            if not (isinstance(d, dict) and d.get("on") and float(d.get("goal") or 0) > 0):
+                return 0
+        except Exception:
+            return 0
+        return CARD_JOB_H
+
+    def _draw_card_job(self, x0, y1, x1, now, hole=False):
+        """카드 맨 아래 — 지금 데드라인을 건 작업 이름과 남은 시간."""
+        c, cd = self.canvas, self.card
+        st = self._dl()
+        y0 = y1 - CARD_JOB_H
+        left = st["goal"] - now
+        r_txt = ("%s 남음" if left >= 0 else "%s 지남") % self._dl_fmt(left)
+        if not hole:
+            # 카드 테두리 안쪽에 꼭 맞는 띠 — 아래 두 모서리는 테두리의 안쪽
+            # 반지름을 따라 둥글다
+            lw = BORDER_W
+            w9, h9 = int(round(x1 - x0)) - lw * 2, CARD_JOB_H - lw
+            col9 = _dk(cd["soft"])
+            ck = ("cardjob", w9, h9, col9, cd["bg"])
+            got = self._soft_cache.get(ck)
+            if got is None:
+                S = 4
+                m9 = Image.new("L", (w9 * S, h9 * S), 0)
+                ImageDraw.Draw(m9).rounded_rectangle(
+                    [0, -40 * S, w9 * S - 1, h9 * S - 1], radius=13 * S, fill=255)
+                im9 = Image.new("RGBA", (w9, h9), self._rgb_of(col9)[:3] + (255,))
+                im9.putalpha(m9.resize((w9, h9), Image.LANCZOS))
+                got = self._tkimg(flat_on_key(im9, self._rgb_of(cd["border"])[:3]),
+                                  soft=im9)
+                self._soft_cache[ck] = got
+            c.create_image(int(round(x0)) + lw, int(round(y0)), image=got, anchor="nw")
+        cy = y0 + (CARD_JOB_H - BORDER_W) / 2.0
+        room = (x1 - x0) - 28
+        f2 = self._fit(r_txt, 8, room * 0.55, True)
+        w2 = self._mw(r_txt, f2)
+        name = st["name"] or "데드라인"
+        f1 = self._fit(name, 8, room - w2 - 8, True)
+        self._gtext(c, x0 + 14, cy + INK_DY, anchor="w", text=name, font=f1,
+                    fill=cd["text"], on_glass=hole)
+        self._gtext(c, x1 - 14, cy + INK_DY, anchor="e", text=r_txt, font=f2,
+                    fill=cd["deep"], on_glass=hole)
 
     def _goal_bar(self, bx0, right, row):
         """목표 시간 진행바 + 퍼센트. 카드 종류와 상관없이 같은 모양으로."""
@@ -21121,17 +21527,53 @@ class Mascot:
         goal = max(float(self.us["goal_hours"]), 0.5) * 3600
         frac = min(self._shown_secs() / goal, 1.0)
         txt = "%d%%" % int(frac * 100)
-        f = self._fit(txt, 7, 34, True)
-        bx1 = right - self._mw(txt, f) - 6
-        c.create_line(bx0, row, bx1, row, width=6, capstyle="round",
-                      fill=cd["track"])
-        if frac > 0.01:
-            c.create_line(bx0, row, bx0 + (bx1 - bx0) * frac, row, width=6,
-                          capstyle="round",
-                          fill="#7ccf8f" if frac >= 1.0 else cd["fill"])
-        self._gtext(c, right, row + INK_DY, anchor="e", text=txt, font=f,
-                    fill="#5aa86e" if frac >= 1.0 else cd["sub"],
+        f = self._fit(txt, 7, 36, True)
+        bx1 = right - self._mw(txt, f) - 8
+        done = frac >= 1.0
+        h = 7
+        w = max(h, int(round(bx1 - bx0)))
+        fw = 0 if frac <= 0.01 else max(h, int(round(w * frac)))
+        col = "#6cc58a" if done else cd["fill"]
+        ph = None
+        if not self._glass:
+            ph = self._bar_img(w, h, fw, _dk(cd["track"]), _dk(col), _dk(cd["bg"]))
+        if ph is not None:
+            c.create_image(int(round(bx0)), int(round(row - h / 2.0)), image=ph,
+                           anchor="nw")
+        else:                                   # 유리 카드 — 구멍 위의 Tk 선
+            c.create_line(bx0 + 3, row, bx1 - 3, row, width=h, capstyle="round",
+                          fill=cd["track"])
+            if fw:
+                c.create_line(bx0 + 3, row, bx0 + max(3.5, fw - 3), row, width=h,
+                              capstyle="round", fill=col)
+        self._gtext(c, right, row, anchor="e", text=txt, font=f,
+                    fill="#2f8a50" if done else cd["text"],
                     on_glass=getattr(self, "_card_hole", False))
+
+    def _bar_img(self, w, h, fw, track, fill, bg):
+        """진행바 한 장 — 4배로 그려 줄인다 (Tk 선은 끝이 계단진다 · 캐시)."""
+        ck = ("bar", w, h, fw, track, fill, bg)
+        got = self._soft_cache.get(ck)
+        if got is not None:
+            return got
+        try:
+            S = 4
+            im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+            d = ImageDraw.Draw(im)
+            d.rounded_rectangle([0, 0, w * S - 1, h * S - 1], radius=h * S // 2,
+                                fill=track)
+            if fw:
+                d.rounded_rectangle([0, 0, fw * S - 1, h * S - 1],
+                                    radius=h * S // 2, fill=fill)
+            im = im.resize((w, h), Image.LANCZOS)
+            got = self._tkimg(flat_on_key(im, self._rgb_of(bg)[:3]), soft=im)
+        except Exception:
+            return None
+        if len(self._soft_cache) > self.SOFT_MAX:
+            for old in list(self._soft_cache)[:self.SOFT_MAX // 2]:
+                self._soft_cache.pop(old, None)
+        self._soft_cache[ck] = got
+        return got
 
     def _card_ring(self, w, h, r, border, lw=None):
         """유리 카드의 테두리 한 장 (PIL RGBA · 속은 투명 · 캐시) — 판에 올린다."""
@@ -21158,6 +21600,73 @@ class Mascot:
                 c.pop(k, None)
         c[key] = got
         return got
+
+    def _draw_card_zone(self, state, sleeping, now):
+        """타이머 카드와 그 위 아이콘 줄 — 구역마다 따로 감싼다."""
+        self._safe("timer", self._draw_timer, state, sleeping, now)
+        # 버튼 자리는 구역 밖에서 지운다. 이 구역이 꺼졌을 때 옛 자리가
+        # 남으면, 버튼이 안 보이는데도 그 자리를 누르면 음악이 켜진다.
+        self._yt_btn = None
+        self._pl_ctl = []
+        self._safe("music_btn", self._draw_music_btn)
+        self._safe("amb_btn", self._draw_amb_btn)
+        # 뽀모 시계도 이 줄에 — 자리는 구역 밖에서 지운다 (같은 이유)
+        self._pomo_badge = None
+        self._safe("pomo_top", self._draw_pomo_top, now)
+        self._sw_badge = None
+        self._safe("sw_top", self._draw_sw_top, now)
+        # 같이하기 중 — 내 각오 말풍선은 그 줄들보다 위에 (요청)
+        self._safe("my_vow", self._draw_my_vow)
+        # 점 자리도 구역 밖에서 지운다 — 이 구역이 꺼졌을 때 옛 자리가
+        # 남으면 점이 안 보이는데도 그 자리를 누르면 창이 뜬다
+        self._dot_btn = None
+        self._safe("update_dot", self._draw_update_dot)
+
+    CARD_FINE_GAP = 1.0          # 바뀐 것이 없어도 이만큼 지나면 다시 그린다
+
+    def _card_fine(self, state, sleeping, now):
+        """매끈 경로 — 카드를 PIL 한 장으로 (몸과 같은 층에 올린다). 못 하면 None.
+
+        캔버스(색상키 창)에 그리면 글자가 가늘고 모서리·귀가 계단지며 테두리
+        모서리에 어두운 점이 남는다. 보이는 값이 그대로면 지난 장을 다시 쓴다.
+        유리 테마는 카드가 유리 판이라, 자석 모드는 카드가 몸 뒤라 옛 길로 간다.
+        """
+        if (not self._smooth_on or self._glass or self._card_fine_bad
+                or self._mag_side() or self._char_lay is None):
+            self._card_fine_im = None
+            return None
+        t = int(self._shown_secs())
+        d9 = self.us.get("dl") or {}
+        sig = (t, state, bool(sleeping), self.stretch_pending, self._ws_lost, self.W, self.H,
+               self.oy, self._lv_row(), self._dl_row(), d9.get("goal"), d9.get("name"),
+               self._yt.get("playing"), self._yt_music_btns(), self._yt_trio(),
+               self._amb_on_any(), self._pomo_running(), self._sw_shown(),
+               self._tom_top_want(), bool(self._tm_rest), self.font_k,
+               self.us.get("goal_hours"), self._update_unread())
+        im = self._card_fine_im
+        live = (now < self._lv_glow + self.LV_GLOW or self._yt_busy())
+        if (im is not None and sig == self._card_fine_sig and not live
+                and 0 <= now - self._card_fine_at < self.CARD_FINE_GAP):
+            return im
+        real = self.canvas
+        sh = _FineSheet(real, self.W, min(self.H, max(
+            60, int(self._card_geom()["y1"]) + 12)), self)
+        self._sheet = sh
+        self.canvas = sh
+        try:
+            self._draw_card_zone(state, sleeping, now)
+        finally:
+            self._sheet = None
+            self.canvas = real
+        if sh.spill:
+            # 시트가 모르는 그림이 있다 — 그것만 캔버스에 남으면 깜빡인다
+            self._card_fine_bad = True
+            self._log_error("card_fine_spill")
+            self._card_fine_im = None
+            return None
+        self._card_fine_im, self._card_fine_sig = sh.im, sig
+        self._card_fine_at = now
+        return sh.im
 
     def _draw_timer(self, state, sleeping, now):
         c = self.canvas
@@ -21235,66 +21744,36 @@ class Mascot:
                        x0, x1, y0 + self.LV_PAD + band / 2, band)
             y0 += lvh - LV_TRIM
 
-        def status_dot(px, py):
-            pulse = 1.5 + math.sin(now * 4) * 1.5 if active else 0
-            r = 4 + pulse * 0.5
-            self._oval(c, px - r, py - r, px + r, py + r, fill=dot, outline="")
-
         # 뽀모도로 시계는 카드 **위** 줄로 옮겼다 (_draw_pomo_top — 요청).
 
-        if self.has_clock and self.clock_open:
-            # 세로 카드: 상태(위) → 시계(가운데) → 시간(아래) — 모두 정중앙 정렬
-            cxm = (x0 + x1) / 2
-            f_stat = self._fit(status, 9, (x1 - x0) - 34, True)
-            tw = self._mw(status, f_stat)
-            gx = cxm - (16 + tw) / 2            # 점+간격+텍스트 그룹 중앙
-            status_dot(gx + 5, y0 + 16)
-            self._gtext(c, gx + 16, y0 + 16 + INK_DY, anchor="w", text=status,
-                        font=f_stat, fill=cd["sub"], on_glass=hole)
-            R = 38
-            clock_cy = y0 + 30 + R
-            self._draw_clock(cxm, clock_cy, R, now)
-            self._gtext(c, cxm, clock_cy + R + 18 + INK_DY, text=label,
-                        font=self._fit(label, 14, (x1 - x0) - 20, True),
-                        fill=cd["text"], on_glass=hole)
-            self._goal_bar(x0 + 14, x1 - 12, clock_cy + R + 42)
-        elif self.has_clock:
-            # 접힘: 상태 + 시간 한 줄 (게이지 없음)
-            row = y0 + 20
-            status_dot(x0 + pad + 5, row)
-            avail = (x1 - pad) - (x0 + pad + 16)
-            f_time = self._fit(label, 13, avail * 0.62, True)
-            # 상태 글자는 9 굵게 (요청 2026-09-11 — 작고 옅어서 안 보였다).
-            # 자리가 모자라면 _fit 이 줄이므로 시간 글자와 안 겹친다.
-            f_stat = self._fit(status, 9,
-                               avail - self._mw(label, f_time) - 8, True)
-            self._gtext(c, x0 + pad + 16, row + INK_DY, anchor="w", text=status,
-                        font=f_stat, fill=cd["sub"], on_glass=hole)
-            self._gtext(c, x1 - pad, row + INK_DY, anchor="e", text=label,
-                        font=f_time, fill=cd["text"], on_glass=hole)
-            if not self._safe_str(self._sw_card_lap, x0 + pad + 2, x1 - pad,
-                                  row + 25, hole):
-                self._goal_bar(x0 + pad + 2, x1 - pad, row + 25)
-        else:
-            # 게이지형(준사): 상태+시간 윗줄 + 목표 진행바 아랫줄
-            row1 = y0 + 20
-            status_dot(x0 + pad + 5, row1)
-            # 마감은 카드가 아니라 말풍선 목록으로 보여 준다. 카드에 딱지를
-            # 넣었더니 그 폭만큼 상태·시간 글자가 줄어 읽기 힘들어졌다.
-            avail = (x1 - pad) - (x0 + pad + 16)
-            f_time = self._fit(label, 13, avail * 0.62, True)
-            # 상태 글자는 9 굵게 (요청 2026-09-11 — 작고 옅어서 안 보였다).
-            # 자리가 모자라면 _fit 이 줄이므로 시간 글자와 안 겹친다.
-            f_stat = self._fit(status, 9,
-                               avail - self._mw(label, f_time) - 8, True)
-            self._gtext(c, x0 + pad + 16, row1 + INK_DY, anchor="w", text=status,
-                        font=f_stat, fill=cd["sub"], on_glass=hole)
-            self._gtext(c, x1 - pad, row1 + INK_DY, anchor="e", text=label,
-                        font=f_time, fill=cd["text"], on_glass=hole)
-            if not self._safe_str(self._sw_card_lap, x0 + pad + 2, x1 - pad,
-                                  y0 + 45, hole):
-                self._goal_bar(x0 + pad + 2, x1 - pad, y0 + 45)
-            # 작업 종료는 우클릭 메뉴로 옮겼다 — 카드에는 버튼이 없다
+        # 왼쪽에 지금 상태, 오른쪽에 시간, 그 밑이 목표 게이지(또는 스톱워치
+        # 구간). 이 배치가 가장 안정적이라 새 디자인에서도 그대로 둔다 (요청).
+        row = y0 + CARD_TIME_Y
+        # 작업 중이면 점이 숨쉰다. 매끈 경로는 카드를 1초에 한 번만 다시 그리므로
+        # 그대로 두면 초마다 크기가 튄다 — 그때는 조금 큰 점으로 가만히 둔다.
+        r9 = 4.0
+        if active:
+            r9 = 4.75 if isinstance(c, _FineSheet) else 4.75 + math.sin(now * 4) * 0.75
+        px9 = x0 + pad + 5
+        self._oval(c, px9 - r9, row - r9, px9 + r9, row + r9, fill=dot, outline="")
+        avail = (x1 - pad) - (x0 + pad + 16)
+        f_time = self._time_font(label, 13, avail * 0.62)
+        w_time = sum(self._time_cells(label, f_time))
+        # 상태 글자는 9 굵게 (요청 2026-09-11 — 작고 옅어서 안 보였다).
+        # 자리가 모자라면 _fit 이 줄이므로 시간 글자와 안 겹친다.
+        f_stat = self._fit(status, 9, avail - w_time - 8, True)
+        # 새 글꼴(SUIT)은 글자가 상자 한가운데라 INK_DY 를 빼지 않는다 —
+        # 빼면 옆의 점·막대보다 2px 떠 보인다 (찍어서 잰 값).
+        self._gtext(c, x0 + pad + 16, row, anchor="w", text=status,
+                    font=f_stat, fill=cd["sub"], on_glass=hole)
+        self._time_text(x1 - pad - w_time, row, label, f_time,
+                        cd["text"], hole)
+        if not self._safe_str(self._sw_card_lap, x0 + pad, x1 - pad,
+                              row + CARD_BAR_DY, hole):
+            self._goal_bar(x0 + pad, x1 - pad, row + CARD_BAR_DY)
+        if self._dl_row():
+            self._safe("card_job", self._draw_card_job, x0, y1, x1, now, hole)
+        # 작업 종료는 우클릭 메뉴로 옮겼다 — 카드에는 버튼이 없다
 
     # ── 매 프레임 갱신 (~30fps) ──────────────────────────────────────────
     def _boot_step(self, step):
@@ -21624,14 +22103,11 @@ class Mascot:
         Tk 가 쓰는 것과 같은 파츠 속 프리텐다드를 쓴다 — 안 맞추면 시트에
         그린 글자만 모양이 달라진다 (지뢰 93).
         """
-        key = (int(px), bool(bold))
+        key = (int(px), int(bold))
         got = self._pilfont_cache.get(key)
         if got is None:
             try:
-                got = ImageFont.truetype(
-                    os.path.join(self.dir, "fonts",
-                                 "Pretendard-Bold.otf" if bold
-                                 else "Pretendard-Regular.otf"), int(px))
+                got = ImageFont.truetype(self._font_file(bold), int(px))
             except Exception:
                 try:
                     got = ImageFont.load_default(int(px))
@@ -21640,6 +22116,37 @@ class Mascot:
             if len(self._pilfont_cache) > 40:
                 for old in list(self._pilfont_cache)[:20]:
                     self._pilfont_cache.pop(old, None)
+            self._pilfont_cache[key] = got
+        return got or None
+
+    def _font_file(self, bold=False, text=None):
+        """PIL 로 그릴 글꼴 파일 — 창이 쓰는 것과 같은 SUIT, 없으면 프리텐다드.
+        text 에 SUIT 에 없는 글자(— ‹ › •)가 있으면 통째로 프리텐다드로."""
+        d9 = os.path.join(self.dir, "fonts")
+        if UI_FONT_BODY.startswith("SUIT") or IS_MAC:
+            p9 = os.path.join(d9, ("SUIT-SemiBold.otf", "SUIT-Bold.otf",
+                                   "SUIT-ExtraBold.otf")[int(bold)])
+            if os.path.isfile(p9) and (text is None or self._gtext_bakeable(text)):
+                return p9
+        return os.path.join(d9, "Pretendard-Bold.otf" if bold
+                            else "Pretendard-Regular.otf")
+
+    def _pil_font_for(self, text, px, bold=False):
+        """그 글을 다 그릴 수 있는 글꼴 (없는 글자가 네모로 나오지 않게)."""
+        if self._gtext_bakeable(text):
+            return self._pil_font(px, bold)
+        return self._pil_font_alt(px) or self._pil_font(px, bold)
+
+    def _pil_font_alt(self, px):
+        """SUIT 에 없는 글자(— ‹ › •)를 그릴 프리텐다드."""
+        key = ("alt", int(px))
+        got = self._pilfont_cache.get(key)
+        if got is None:
+            try:
+                got = ImageFont.truetype(os.path.join(
+                    self.dir, "fonts", "Pretendard-Bold.otf"), int(px))
+            except Exception:
+                got = False
             self._pilfont_cache[key] = got
         return got or None
 
@@ -21700,9 +22207,10 @@ class Mascot:
         self._safe("menu_seen", self._save_settings)
         m = getattr(self, "_menu", None)
         got = (getattr(self, "_new_menu_idx", None) or {}).get(key)
-        if m is not None and got is not None:
+        own9 = self._menu
+        if own9 is not None and got is not None:
             try:
-                m.entryconfig(got[0], label=got[1], foreground="")
+                own9.entryconfig(got[0], label=got[1], foreground="")
             except Exception:
                 pass
 
@@ -23263,7 +23771,8 @@ class Mascot:
         # 매끈하게 둥글리려면 색상키 + 판 방식으로 넓혀야 한다 (지뢰 193).
         return
 
-    def _chrome_draw(self, win, cv, x, y, dir=-1, tags="dyn", r=None):
+    def _chrome_draw(self, win, cv, x, y, dir=-1, tags="dyn", r=None,
+                     ink=None):
         """– □ × 단추 (dir=-1 이면 x 에서 왼쪽으로, 1 이면 오른쪽으로).
         크기 고정 창(fixed)은 □ 가 없다."""
         ch = getattr(win, "_chrome", None)
@@ -23278,6 +23787,18 @@ class Mascot:
                 else ("close", "max", "min"))
         for i, act in enumerate(acts):
             bx = x + dir * i * (r * 2 + u(8))
+            it9 = None
+            try:
+                # 바탕 동그라미 없이 또렷한 선 아이콘 (새 디자인 — 보드와 같은 것)
+                it9 = self._bd_ic(cv, {"close": "l_x", "min": "l_minus"}.get(
+                    act, "l_max2" if ch.get("maxed") else "l_max"), bx, y,
+                    int(r * 2.1), ink or (self._glass_ink(cd["sub"], cv) if self._glass
+                                          else cd["sub"]), tags=tags)
+            except Exception:
+                it9 = None
+            if it9 is not None:
+                hits.append((bx - r, y - r, bx + r, y + r, act))
+                continue
             self._soft_dot(cv, bx, y, r, cd["track"], tags=tags)
             if act == "close":
                 d = r * 0.36
@@ -23849,8 +24370,17 @@ class Mascot:
         밝은 문서 위 창이 서로의 값을 쓴다 (실측에서 드러났다). 타이머 카드 판의
         값은 아직 판이 없는 자리(우클릭 메뉴가 뜨기 전)의 기본값으로도 쓴다.
         """
-        if now - self._glass_lum_at < self.GLASS_LUM_TICK:
+        gap = self.GLASS_LUM_TICK
+        # 막 뜬 창은 아직 밝기를 모른다 — 2초를 기다리면 그동안 밝은 유리에 흰
+        # 글자가 보였다. 못 잰 판이 있으면 곧바로 잰다 (한 판에 세 번까지).
+        new9 = [p for p in self._glass_panes() if getattr(p, "_lum", None) is None
+                and getattr(p, "_lum_try", 0) < 3]
+        if new9:
+            gap = 0.25
+        if now - self._glass_lum_at < gap:
             return
+        for p in new9:
+            p._lum_try = getattr(p, "_lum_try", 0) + 1
         self._glass_lum_at = now
         hit = False
         for p in self._glass_panes():
@@ -23904,7 +24434,7 @@ class Mascot:
         """
         try:
             size = font[1] if font else 9
-            bold = len(font) > 2 and "bold" in str(font[2:]) if font else False
+            bold = font_bold(font)
             px = max(6, int(round(float(size) * self._tk_ppp())))
         except Exception:
             return None
@@ -24045,7 +24575,7 @@ class Mascot:
         if c is None:
             c = self._glyph_cache_sym = {}
         for ch in str(text):
-            if ch in "\n\t" or self._gtext_bakeable(ch):
+            if ch in "\n\t" or self._gtext_bakeable(ch) or self._alt_has(ch):
                 continue
             got = c.get(ch)
             if got is None:
@@ -24061,11 +24591,29 @@ class Mascot:
                 return False
         return True
 
+    def _alt_has(self, ch):
+        """프리텐다드에는 있는 글자인가 (캐시)."""
+        c = getattr(self, "_glyph_cache_alt", None)
+        if c is None:
+            c = self._glyph_cache_alt = {}
+        got = c.get(ch)
+        if got is None:
+            got = False
+            f9 = self._pil_font_alt(24)
+            if f9 is not None:
+                try:
+                    got = self._glyph_bits(f9, ch) != self._glyph_bits(f9, "\u0378")
+                except Exception:
+                    got = False
+            c[ch] = got
+        return got
+
     def _gtext_mixed(self, text, px, bold, col, justify, S):
         """두 글꼴을 섞어 한 장으로 — 글자마다 있는 글꼴을 골라 같은 기준선에
         잇달아 그린다 (S배로 그려 부르는 쪽이 줄인다)."""
         fa = self._pil_font(px * S, bold)
         fb = self._pil_font_sym(px * S) or fa
+        fp = self._pil_font_alt(px * S) or fb
         asc, desc = fa.getmetrics()
         lh = asc + desc
         lines = str(text).split("\n")
@@ -24073,7 +24621,8 @@ class Mascot:
         for ln in lines:
             runs = []
             for ch in ln:
-                f = fa if self._gtext_bakeable(ch) else fb
+                f = (fa if self._gtext_bakeable(ch)
+                     else fp if self._alt_has(ch) else fb)
                 if runs and runs[-1][1] is f:
                     runs[-1][0] += ch
                 else:
@@ -24306,7 +24855,7 @@ class Mascot:
         """
         try:
             fam, size = (font[0], font[1]) if font else (UI_FONT, 9)
-            bold = len(font) > 2 and "bold" in str(font[2:]) if font else False
+            bold = font_bold(font)
             px = max(6, int(round(float(size) * self._tk_ppp())))
         except Exception:
             return None
@@ -24423,14 +24972,14 @@ class Mascot:
         낱말이 폭을 넘으면 글자에서 접는다 (한글은 낱말이 길다)."""
         try:
             size = font[1] if font else 9
-            bold = len(font) > 2 and "bold" in str(font[2:]) if font else False
+            bold = font_bold(font)
             px = max(6, int(round(float(size) * self._tk_ppp())))
             fnt = self._pil_font(px, bold)
             if fnt is None:
                 return None
         except Exception:
             return None
-        if not self._gtext_bakeable(text):
+        if not self._gtext_bakeable(text) and not self._gtext_symok(text):
             return None
 
         def tw(s):
@@ -24882,12 +25431,13 @@ class Mascot:
         """다크 테마 글자 한 장 — 진짜 알파 그대로 (캐시). 실패하면 None."""
         try:
             fam, size = (font[0], font[1]) if font else (UI_FONT, 9)
-            bold = len(font) > 2 and "bold" in str(font[2:]) if font else False
+            bold = font_bold(font)
             px = max(6, int(round(abs(float(size)) * self._tk_ppp())))
         except Exception:
             return None
         text = str(text)
-        if not self._gtext_bakeable(text):
+        mixed = not self._gtext_bakeable(text)
+        if mixed and not self._gtext_symok(text):
             return None
         ck = ("raw", text, px, bold, str(fill), justify)
         cache = self._dtext_cache
@@ -24896,14 +25446,20 @@ class Mascot:
             cache[ck] = cache.pop(ck)
             return got
         try:
-            fnt = self._pil_font(px, bold)
-            d0 = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-            bb = d0.multiline_textbbox((0, 0), text, font=fnt, align=justify)
-            pad = 3
-            im = Image.new("RGBA", (bb[2] - bb[0] + pad * 2,
-                                    bb[3] - bb[1] + pad * 2), (0, 0, 0, 0))
-            ImageDraw.Draw(im).multiline_text((pad - bb[0], pad - bb[1]), text,
-                                              font=fnt, fill=fill, align=justify)
+            if mixed:
+                im = self._gtext_mixed(text, px, bold, self._rgb_of(fill)[:3],
+                                       justify, 2)
+                im = im.resize((max(1, im.width // 2), max(1, im.height // 2)),
+                               Image.LANCZOS)
+            else:
+                fnt = self._pil_font(px, bold)
+                d0 = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
+                bb = d0.multiline_textbbox((0, 0), text, font=fnt, align=justify)
+                pad = 3
+                im = Image.new("RGBA", (bb[2] - bb[0] + pad * 2,
+                                        bb[3] - bb[1] + pad * 2), (0, 0, 0, 0))
+                ImageDraw.Draw(im).multiline_text((pad - bb[0], pad - bb[1]), text,
+                                                  font=fnt, fill=fill, align=justify)
         except Exception:
             return None
         got = (ck, im)
@@ -25381,14 +25937,21 @@ class Mascot:
     PM_FADE = 0.10            # 커서를 올리면 바탕색이 차오르는 시간(초)
     PM_SUB_DELAY = 0.18       # 하위 메뉴 줄에 머물면 옆으로 펼친다
     PM_CACHE_MAX = 160        # 아이콘·알약 그림 캐시 (지뢰 18)
-    PM_ICON = {"홈": "home", "할 일 추가": "check", "마감 추가": "cal",
-               "뽀모도로 타이머": "tomato", "플레이리스트": "note",
-               "마이 보드": "board", "상태 칩": "dot_on", "소품 새로고침": "refresh",
-               "슬라임": "slime",
-               "꺼내 놓기": "slime", "환경설정": "gear", "업데이트 소식": "star",
-               "시계 펼치기 / 접기": "clock", "타이머 초기화": "refresh",
-               "타이머 복구": "clock", "자석 모드": "magnet",
-               "작업 종료": "moon", "종료": "power"}
+    PM_ICON = {"홈": "l_home", "할 일 추가": "l_todo", "마감 추가": "l_cal",
+               "뽀모도로 타이머": "l_clock", "플레이리스트": "l_note",
+               "마이 보드": "l_board", "상태 칩": "l_moon", "소품 새로고침": "l_refresh",
+               "꾸미기": "l_pen", "슬라임": "slime",
+               "꺼내 놓기": "slime", "환경설정": "l_gear", "업데이트 소식": "l_star",
+               "타이머 초기화": "l_refresh",
+               "타이머 복구": "l_clock", "자석 모드": "magnet",
+               "작업 종료": "moon", "종료": "l_power"}
+    # 맨 위의 큰 단추들 — 원래 이름 → 단추에 쓰는 짧은 이름
+    PM_TILES = {"홈": "홈", "마이 보드": "마이 보드", "뽀모도로 타이머": "타이머",
+                "할 일 추가": "할 일", "마감 추가": "마감", "플레이리스트": "플레이리스트"}
+    PM_SHOW = {"상태 칩": "상태"}
+    PM_MODES = ("자석 모드",)     # 스위치 달린 띠로 그리는 것 — 눌러도 메뉴가 안 닫힌다
+    PM_MODE_H = 44
+    PM_TILE_H = 58
     PM_CHIP_ICON = {"online": "dot_on", "away": "dot_off", "game": "game",
                     "movie": "movie", "food": "bowl"}
 
@@ -25421,6 +25984,9 @@ class Mascot:
                         "band": (255, 255, 255, 230), "band_hov": (255, 255, 255, 255),
                         "band_fg": cd["text"], "band_icon": _pm_rgb(cd["text"]),
                         "chev": (255, 255, 255, 215), "dot": (255, 93, 122, 255),
+                        "tile": (255, 255, 255, 40), "tile_on": (255, 255, 255, 84),
+                        "tile_hov": (255, 255, 255, 110), "tile_press": (255, 255, 255, 140),
+                        "tile_fg": (255, 255, 255, 255), "tile_tx": cd["text"],
                         "white": True}
             # 밝은 유리 — 흰 아이콘·흰 덧칠은 통째로 안 보인다 (기뽀 제보).
             # 같은 모양을 어두운 쪽으로 뒤집는다.
@@ -25432,15 +25998,21 @@ class Mascot:
                     "band": (255, 255, 255, 235), "band_hov": (255, 255, 255, 255),
                     "band_fg": cd["text"], "band_icon": _pm_rgb(cd["text"]),
                     "chev": (0, 0, 0, 110), "dot": (255, 93, 122, 255),
+                    "tile": (255, 255, 255, 90), "tile_on": (255, 255, 255, 150),
+                    "tile_hov": (255, 255, 255, 180), "tile_press": (255, 255, 255, 215),
+                    "tile_fg": ink, "tile_tx": cd["text"],
                     "white": False}
         pal = {"glass": False, "white": False,
                "bg": "#ffffff", "text": cd["text"], "sub": cd["sub"],
-               "icon": cd["text"], "badge": self._tint(fill, 0.80),
-               "hov": self._tint(fill, 0.72), "press": self._tint(fill, 0.55),
-               "sep": self._tint(fill, 0.42), "ring": self._tint(fill, 0.45),
-               "band": self._shade(fill, 0.22), "band_fg": "#ffffff",
-               "chev": cd["sub"], "dot": "#ff5d7a"}
-        pal["band_hov"] = self._shade(pal["band"], 0.14)
+               "icon": cd["text"], "badge": cd["soft"],
+               "hov": cd["soft"], "press": self._tint(fill, 0.62),
+               "sep": cd["line"], "ring": cd["line"],
+               "band": fill, "band_fg": cd["on"],
+               "chev": cd["sub"], "dot": "#e5484d",
+               "tile": cd["soft"], "tile_on": fill, "tile_fg": cd["on"],
+               "tile_tx": cd["on"], "tile_hov": self._mix(cd["soft"], fill, 0.35),
+               "tile_press": self._mix(cd["soft"], fill, 0.6)}
+        pal["band_hov"] = self._mix(fill, cd["text"], 0.12)
         pal["band_icon"] = pal["band_fg"]
         if self._dark:
             for k9 in ("icon", "chev"):
@@ -25454,6 +26026,9 @@ class Mascot:
             pal["band"], pal["band_hov"] = _dk_keep("#e6e6e7"), _dk_keep("#d2d2d3")
             pal["band_fg"] = pal["band_icon"] = _dk_keep("#101011")
             pal["dot"] = _dk_keep(pal["dot"])
+            pal["tile"], pal["tile_on"] = "#2c2c31", "#4a4a50"
+            pal["tile_hov"], pal["tile_press"] = "#3c3c43", "#505058"
+            pal["tile_fg"] = pal["tile_tx"] = _DARK_WHITE
         return pal
 
     def _pm_img(self, key, make):
@@ -25478,10 +26053,42 @@ class Mascot:
             hole9 = _pm_rgb(hole) if hole is not None else (
                 _pm_rgb(badge) if badge is not None else (0, 0, 0, 0))
             c9 = d * S / 2.0
+            if str(kind).startswith("l_"):          # 선 아이콘 (보드와 같은 것)
+                got9 = self._bd_line_icon(kind[2:], d, _pm_rgb(fg), 2.0)
+                if got9 is not None:
+                    return got9
             _pm_glyph(dr, kind, c9, c9, d * S * (0.286 if badge is not None else 0.45),
                       _pm_rgb(fg), hole9)
             return im.resize((d, d), Image.LANCZOS)
         return self._pm_img(("icon", kind, d, str(fg), str(badge), str(hole)), make)
+
+    def _pm_switch(self, w, h, on, pal):
+        """켜고 끄는 스위치 그림 — 켜진 쪽은 진한 바탕, 꺼진 쪽은 옅은 바탕."""
+        w, h = int(w), int(h)
+        cd = self.card
+        if pal["glass"]:
+            back = pal["icon"][:3] + ((235,) if on else (90,))
+            knob = _pm_rgb("#ffffff") if on and not pal.get("white") else (
+                _pm_rgb(cd["deep"]) if on else _pm_rgb("#ffffff"))
+        elif self._dark:
+            back = _pm_rgb("#f2f2f3") if on else _pm_rgb("#55555c")
+            knob = _pm_rgb("#1c1c1d") if on else _pm_rgb("#c9c9ca")
+        else:
+            back = _pm_rgb(cd["deep"]) if on else _pm_rgb(
+                self._mix(cd["track"], cd["sub"], 0.3))
+            knob = _pm_rgb("#ffffff")
+
+        def make():
+            S = 4
+            im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
+            dr = ImageDraw.Draw(im)
+            dr.rounded_rectangle([0, 0, w * S - 1, h * S - 1], radius=h * S // 2, fill=back)
+            g = h * S * 0.13
+            d9 = h * S - g * 2
+            x9 = w * S - g - d9 if on else g
+            dr.ellipse([x9, g, x9 + d9, g + d9], fill=knob)
+            return im.resize((w, h), Image.LANCZOS)
+        return self._pm_img(("switch", w, h, bool(on), back, knob), make)
 
     def _pm_pill(self, w, h, r, color):
         w, h, r = max(2, int(w)), max(2, int(h)), max(1, int(r))
@@ -25562,6 +26169,7 @@ class Mascot:
                 continue
             name = label.replace("●", "").strip()
             row = {"kind": "item", "label": name, "dot": "●" in label,
+                   "show": self.PM_SHOW.get(name, name) if depth == 0 else name,
                    "disabled": state == "disabled",
                    "icon": self.PM_ICON.get(name, "dot")}
             if typ == "cascade":
@@ -25588,6 +26196,15 @@ class Mascot:
                 row["mark"] = False
             if name == "작업 종료":
                 row["kind"], row["icon"] = "band", "moon"
+            elif depth == 0 and name in self.PM_MODES and typ == "checkbutton":
+                row["kind"] = "mode"
+                row["var"] = str(menu.entrycget(i, "variable") or "")
+            elif depth == 0 and name in self.PM_TILES:
+                row["kind"], row["show"] = "tile", self.PM_TILES[name]
+            elif depth == 0 and name == "종료" and rows and rows[-1]["kind"] == "band":
+                row["kind"] = "power"            # 작업 종료 옆의 작은 단추
+            elif depth == 0 and name == "상태 칩":
+                row["hint"] = next((c9[1] for c9 in self.CHIPS if c9[0] == now_chip), "")
             key9 = chips.get(name)
             if key9 is not None and depth > 0:
                 row["icon"] = self.PM_CHIP_ICON.get(key9, "dot")
@@ -25618,10 +26235,41 @@ class Mascot:
         side = u(34) if any(r["kind"] == "sub" or r.get("mark") is not None
                             for r in rows) else u(18)
         dotw = u(14) if any(r.get("dot") for r in rows) else 0
-        tw = max([self._mw(r["label"], f) for r in rows if r.get("label")] or [0])
+        f2 = self._uf(8, True)
+        tiles = [r for r in rows if r["kind"] == "tile"]
+        tw = max([self._mw(r.get("show") or r["label"], f)
+                  + (self._mw(r["hint"], f2) + u(18) if r.get("hint") else 0)
+                  for r in rows if r.get("label") and r["kind"] not in ("tile", "power")]
+                 or [0])
         W = int(max(u(150) if parent is not None else u(190), tw + tx + side + dotw))
-        lay, y = [], PAD
+        TG, TX = u(6), u(10)                   # 단추 사이 · 바깥 여백
+        if tiles:
+            cell = max([self._mw(r["show"], f2) + u(12) for r in tiles] + [u(68)])
+            W = int(max(W, cell * 3 + TG * 2 + TX * 2))
+        cell = (W - TX * 2 - TG * 2) / 3.0
+        lay, y, nt = [], PAD if not tiles else TX, 0
         for r in rows:
+            if r["kind"] == "tile":
+                c9 = nt % 3
+                r["x0"] = TX + c9 * (cell + TG)
+                r["x1"] = r["x0"] + cell
+                y0 = y + (nt // 3) * (u(self.PM_TILE_H) + TG)
+                lay.append((r, y0, y0 + u(self.PM_TILE_H)))
+                nt += 1
+                if nt == len(tiles):
+                    y = y0 + u(self.PM_TILE_H) + u(2)
+                continue
+            if r["kind"] == "power":           # 앞줄(작업 종료)의 오른쪽 끝
+                pr, py0, py1 = lay[-1]
+                r["x0"], r["x1"] = W - TX - (py1 - py0) + u(4), W - TX
+                pr["x0"], pr["x1"] = TX, r["x0"] - TG
+                lay.append((r, py0, py1))
+                continue
+            if r["kind"] == "mode":
+                r["x0"], r["x1"] = TX, W - TX
+                lay.append((r, y, y + u(self.PM_MODE_H)))
+                y += u(self.PM_MODE_H) + u(4)
+                continue
             h = SEP if r["kind"] == "sep" else (BAND if r["kind"] == "band" else R0)
             lay.append((r, y, y + h))
             y += h
@@ -25639,7 +26287,7 @@ class Mascot:
         cv._pm_keep = set()
         st = {"win": win, "cv": cv, "lay": lay, "W": W, "H": H, "pal": pal,
               "hover": None, "t0": 0.0, "press": None, "anim": None, "poll": None,
-              "child": None, "parent": parent, "band_items": {}, "row": None,
+              "child": None, "parent": parent, "band_items": {}, "tile_items": {}, "row": None,
               "dead": False, "zn": 0, "paint": None}
 
         def put(img, x9, y9, anchor="nw", tags=("pm",)):
@@ -25652,6 +26300,7 @@ class Mascot:
             cv.delete("pm")
             cv._pm_keep = set()
             st["band_items"] = {}
+            st["tile_items"] = {}
             if pal["ring"]:
                 # 테두리 반지름은 창 모서리(DWM)와 같게 — 윈도우 10 은 창이
                 # 각지므로 테두리도 각지게 (둥근 테두리를 각진 창에 그리면
@@ -25668,12 +26317,53 @@ class Mascot:
                     put(self._pm_dots(W - u(40), pal["sep"], max(4, u(7)), max(1, u(1))),
                         u(20), cy, "w")
                     continue
+                if k == "mode":
+                    # 켜 두면 띠째 테마색으로 채운다 — 한눈에 지금 모드가 보이게
+                    on9 = bool(r.get("mark"))
+                    base9 = pal["tile_on"] if on9 else pal["tile"]
+                    st["tile_items"][i] = (put(self._pm_pill(
+                        r["x1"] - r["x0"], y1 - y0, u(11), base9), r["x0"], y0), base9, 0)
+                    fg9 = pal["tile_fg"] if on9 else pal["icon"]
+                    put(self._pm_icon(r["icon"], u(21), fg9, None), r["x0"] + u(20), cy,
+                        "center")
+                    cv.create_text(r["x0"] + u(38), cy, text=r["label"], anchor="w",
+                                   font=self._uf(10, 2),
+                                   fill=pal["tile_tx"] if on9 else pal["text"], tags="pm")
+                    if r.get("dot"):
+                        put(self._pm_icon("dot_on", u(7), pal["dot"], None),
+                            r["x0"] + u(38) + self._mw(r["label"], self._uf(10, 2)) + u(8),
+                            cy - u(5), "center")
+                    put(self._pm_switch(u(38), u(22), on9, pal), r["x1"] - u(12), cy, "e")
+                    continue
+                if k in ("tile", "power"):
+                    home9 = r["label"] == "홈"
+                    base9 = pal["tile_on"] if home9 else pal["tile"]
+                    pad9 = u(2) if k == "power" else 0
+                    st["tile_items"][i] = (put(self._pm_pill(
+                        r["x1"] - r["x0"], y1 - y0 - pad9 * 2, u(11), base9),
+                        r["x0"], y0 + pad9), base9, pad9)
+                    fg9 = pal["tile_fg"] if home9 else pal["icon"]
+                    cx9 = (r["x0"] + r["x1"]) / 2.0
+                    if k == "power":
+                        put(self._pm_icon(r["icon"], u(17), pal["icon"], None),
+                            cx9, cy, "center")
+                        continue
+                    put(self._pm_icon(r["icon"], u(20), fg9, None), cx9, y0 + u(22),
+                        "center")
+                    cv.create_text(cx9, y0 + u(43), text=r["show"], font=f2,
+                                   fill=pal["tile_tx"] if home9 else pal["text"],
+                                   tags="pm")
+                    if r.get("dot"):
+                        put(self._pm_icon("dot_on", u(8), pal["dot"], None),
+                            r["x1"] - u(10), y0 + u(10), "center")
+                    continue
                 if k == "band":
+                    bx0, bx1 = r.get("x0", u(8)), r.get("x1", W - u(8))
                     st["band_items"][i] = put(
-                        self._pm_pill(W - u(16), y1 - y0 - u(6), u(13), pal["band"]),
-                        u(8), y0 + u(3))
+                        self._pm_pill(bx1 - bx0, y1 - y0 - u(4), u(11), pal["band"]),
+                        bx0, y0 + u(2))
                     t_w = self._mw(r["label"], f)
-                    x0 = W / 2.0 - (t_w + u(22)) / 2.0
+                    x0 = (bx0 + bx1) / 2.0 - (t_w + u(22)) / 2.0
                     put(self._pm_icon(r.get("icon") or "moon", u(16), pal["band_icon"],
                                       None, hole=pal["band"]), x0 + u(8), cy, "center")
                     cv.create_text(x0 + u(22), cy, text=r["label"], anchor="w", font=f,
@@ -25681,10 +26371,15 @@ class Mascot:
                     continue
                 dis = bool(r.get("disabled")) or k == "head"
                 if icons and r.get("icon"):
-                    put(self._pm_icon(r["icon"], dsz, pal["icon"], pal["badge"]),
+                    ln9 = str(r["icon"]).startswith("l_")
+                    put(self._pm_icon(r["icon"], u(18) if ln9 else dsz, pal["icon"],
+                                      None if ln9 else pal["badge"]),
                         u(22), cy, "center")
-                cv.create_text(tx, cy, text=r["label"], anchor="w", font=f,
+                cv.create_text(tx, cy, text=r.get("show") or r["label"], anchor="w", font=f,
                                fill=pal["sub"] if dis else pal["text"], tags="pm")
+                if r.get("hint"):
+                    cv.create_text(W - u(28), cy, text=r["hint"], anchor="e", font=f2,
+                                   fill=pal["sub"], tags="pm")
                 if r.get("dot"):
                     put(self._pm_icon("dot_on", u(7), pal["dot"], None),
                         tx + self._mw(r["label"], f) + u(7), cy - u(5), "center")
@@ -25733,10 +26428,10 @@ class Mascot:
         # **덧붙여 건다 (add="+")** — 유리 테마가 같은 창에 '닫히면 판도 치운다'
         # (<Destroy> → _glass_win_gone) 를 걸어 둔다. 덮어쓰면 메뉴를 닫을 때마다
         # 유리 판이 화면에 하나씩 남는다.
-        cv.bind("<Motion>", lambda e, s9=st: self._pm_safe(self._pm_motion, s9, e.y), add="+")
-        cv.bind("<Button-1>", lambda e, s9=st: self._pm_safe(self._pm_press, s9, e.y), add="+")
+        cv.bind("<Motion>", lambda e, s9=st: self._pm_safe(self._pm_motion, s9, e.y, e.x), add="+")
+        cv.bind("<Button-1>", lambda e, s9=st: self._pm_safe(self._pm_press, s9, e.y, e.x), add="+")
         cv.bind("<ButtonRelease-1>",
-                lambda e, s9=st: self._pm_safe(self._pm_release, s9, e.y), add="+")
+                lambda e, s9=st: self._pm_safe(self._pm_release, s9, e.y, e.x), add="+")
         win.bind("<Escape>", lambda _e: self._pm_safe(self._pm_close_all), add="+")
         win.bind("<FocusOut>", lambda _e: self._pm_safe(self._pm_focus_check), add="+")
         win.bind("<Destroy>", lambda e, s9=st: (
@@ -25789,16 +26484,18 @@ class Mascot:
         if _win_alive(win):
             win.focus_force()
 
-    def _pm_row_at(self, st, y):
+    def _pm_row_at(self, st, y, x=None):
         for i, (r, y0, y1) in enumerate(st["lay"]):
             if y0 <= y < y1:
+                if x is not None and "x0" in r and not r["x0"] <= x < r["x1"]:
+                    continue                    # 옆 칸의 단추
                 if r["kind"] in ("sep", "head") or r.get("disabled"):
                     return None
                 return i
         return None
 
-    def _pm_motion(self, st, y):
-        i = self._pm_row_at(st, y)
+    def _pm_motion(self, st, y, x=None):
+        i = self._pm_row_at(st, y, x)
         if i != st["hover"]:
             self._pm_set_hover(st, i)
 
@@ -25832,11 +26529,25 @@ class Mascot:
         for bi, it in st["band_items"].items():
             r, y0, y1 = st["lay"][bi]
             col = pal["band_hov"] if (bi == i and (st["press"] == bi or t >= 0.5)) else pal["band"]
-            img = self._pm_pill(st["W"] - u(16), y1 - y0 - u(6), u(13), col)
+            img = self._pm_pill(r.get("x1", st["W"] - u(8)) - r.get("x0", u(8)),
+                                y1 - y0 - u(4), u(11), col)
+            cv._pm_keep.add(img)
+            cv.itemconfigure(it, image=img)
+        for bi, (it, base9, pad9) in st["tile_items"].items():
+            r, y0, y1 = st["lay"][bi]
+            col = base9
+            if bi == i:
+                to9 = pal["tile_press"] if st["press"] == bi else pal["tile_hov"]
+                if pal["glass"]:
+                    col = to9
+                else:
+                    col = self._mix(_dk(base9), _dk(self._mix(base9, to9, 0.6))
+                                    if r["label"] == "홈" or r.get("mark") else _dk(to9), t)
+            img = self._pm_pill(r["x1"] - r["x0"], y1 - y0 - pad9 * 2, u(11), col)
             cv._pm_keep.add(img)
             cv.itemconfigure(it, image=img)
         st["paint"] = (i, t, None)
-        if i is None or st["lay"][i][0]["kind"] == "band":
+        if i is None or st["lay"][i][0]["kind"] in ("band", "tile", "power", "mode"):
             return
         r, y0, y1 = st["lay"][i]
         pressed = st["press"] == i
@@ -25851,16 +26562,16 @@ class Mascot:
         cv.create_image(u(6), y0 + u(2), image=img, anchor="nw", tags=("pm", "pm_hov"))
         cv.tag_lower("pm_hov")
 
-    def _pm_press(self, st, y):
-        i = self._pm_row_at(st, y)
+    def _pm_press(self, st, y, x=None):
+        i = self._pm_row_at(st, y, x)
         st["press"] = i
         if i is not None:
             if st["hover"] != i:
                 st["hover"], st["t0"] = i, time.time() - self.PM_FADE
             self._pm_paint(st, 1.0)
 
-    def _pm_release(self, st, y):
-        i = self._pm_row_at(st, y)
+    def _pm_release(self, st, y, x=None):
+        i = self._pm_row_at(st, y, x)
         p, st["press"] = st["press"], None
         if i is None or i != p:
             if not st["dead"] and _win_alive(st["win"]):
@@ -25874,6 +26585,17 @@ class Mascot:
             self._pm_open_child(st, i)
             return
         act, snd = r.get("act"), r.get("snd")
+        if r["kind"] == "mode" and act is not None:
+            # 모드 스위치 — 메뉴를 닫지 않고 그 자리에서 켜지고 꺼지는 것을 보여 준다
+            act()
+            r["dot"] = False
+            try:
+                r["mark"] = str(self._menu.getvar(r["var"])).lower() in ("1", "true")
+            except Exception:
+                r["mark"] = not r.get("mark")
+            st["rows"](st["pal"])
+            self._pm_paint(st, 1.0)
+            return
         self._pm_close_all()
         if snd:
             self._safe("ui_click", self._ui_click)
@@ -26609,7 +27331,7 @@ class Mascot:
             return
         self.us["slime_seen"] = list(self.slime_kinds)
         self._safe("slime_seen", self._save_settings)
-        m = getattr(self, "_menu", None)
+        m = getattr(self, "_deco_menu", None)
         idx = getattr(self, "_slime_menu_idx", None)
         if m is not None and idx is not None:
             try:
@@ -30878,7 +31600,7 @@ class Mascot:
                           outline="" if on else line, width=1)
             cv.create_text(x0 + bw / 2, by + u(13), text=lab,
                            font=self._uf(10, True),
-                           fill="#ffffff" if on else cd["sub"])
+                           fill=cd["on"] if on else cd["sub"])
             hits.append((x0, by, x0 + bw, by + u(26), fn))
 
         def on_click(e):
@@ -30968,7 +31690,7 @@ class Mascot:
                        text=("%s 님네 하드모드 방에 낄까요?" if hard9
                              else "%s 님네 방에 낄까요?")
                        % self._note_name(slot),
-                       font=(UI_FONT, max(6, int(round(8 * k))), "bold"),
+                       font=ui_font(max(6, int(round(8 * k))), True),
                        fill=P["ink"], tags="dyn")
         bw = (w9 - 24 * k) / 2
         for i, (lab, on, act) in enumerate((("참여", True, "yes"),
@@ -30979,8 +31701,8 @@ class Mascot:
                           fill=self.card["fill"] if on else "#ffffff",
                           outline="" if on else P["sub"], width=1)
             cv.create_text(bx + bw / 2, by + 9 * k, text=lab,
-                           font=(UI_FONT, max(6, int(round(8 * k))), "bold"),
-                           fill="#ffffff" if on else P["sub"], tags="dyn")
+                           font=ui_font(max(6, int(round(8 * k))), True),
+                           fill=self.card["on"] if on else P["sub"], tags="dyn")
             self._room_ask_btn.append((bx, by, bx + bw, by + 18 * k, act))
 
     def _team_win_open(self):
@@ -31131,7 +31853,7 @@ class Mascot:
                            text="초대장 보내기 (%d명)" % n if n
                            else "같이 할 사람을 골라 주세요",
                            font=self._uf(11, True),
-                           fill="#ffffff" if n else cd["sub"])
+                           fill=cd["on"] if n else cd["sub"])
             if n:
                 env = self._note_env(u(20), u(14), "#ffffff", seal_k=0.30)
                 if env:
@@ -31216,7 +31938,7 @@ class Mascot:
         if got is not None:
             cv.create_image(cx, cy, image=got, tags=tags)
             return
-        col = "#ffffff" if on else self._shade(self.card["fill"], 0.05)
+        col = self.card["on"] if on else self._shade(self.card["fill"], 0.05)
         cv.create_oval(cx - r * 0.80, cy - r * 0.62, cx - r * 0.30,
                        cy - r * 0.12, fill=col, outline="", tags=tags)
         cv.create_arc(cx - r * 0.92, cy - r * 0.10, cx - r * 0.18,
@@ -31231,7 +31953,7 @@ class Mascot:
     def _invite_img(self, h, on=False):
         """초대 아이콘 그림 (캐시) — 4배로 그려 줄인다."""
         h = max(8, int(round(h)))
-        ck = ("invite", h, bool(on), self.card["fill"])
+        ck = ("invite", h, bool(on), self.card["fill"], self.card["text"])
         got = self._soft_cache.get(ck)
         if got is not None:
             return got
@@ -31240,13 +31962,11 @@ class Mascot:
             D = h * S
             im = Image.new("RGBA", (D, D), (0, 0, 0, 0))
             d = ImageDraw.Draw(im)
-            col = ((255, 255, 255, 255) if on
-                   else self._rgb_of(self._shade(self.card["fill"], 0.05)))
+            col = self._rgb_of(_dk_text(self.card["on" if on else "text"]))
             r = D / 2.0
             cx, cy = r, r
             # 뒤 사람 — 옅게
-            back = col if on else self._rgb_of(
-                self._tint(self.card["fill"], 0.35))
+            back = self._rgb_of(_dk_text(self.card["on" if on else "sub"]))
             d.ellipse([cx - r * 0.78, cy - r * 0.60, cx - r * 0.28,
                        cy - r * 0.10], fill=back)
             d.pieslice([cx - r * 0.90, cy - r * 0.08, cx - r * 0.14,
@@ -31293,6 +32013,87 @@ class Mascot:
             self._log_error("safe_num %s" % getattr(fn, "__name__", "?"))
             return None
 
+    def _room_due_pill(self, cv, x1, cy, k, text, left, P):
+        """마감 알약 — 오른쪽 끝 x1. 하루 안이면 붉게. 차지한 상자를 돌려준다."""
+        f = self._room_px(12, k, 2)
+        tw = self._room_tw(cv, text, f)
+        x0 = x1 - tw - 16 * k
+        self._rr_soft(cv, x0, cy - 11 * k, x1, cy + 11 * k, 8 * k,
+                      fill="#cf4a63" if (left <= 1 and not _DARK_ON) else P["pill"])
+        cv.create_text(x0 + 8 * k, cy, anchor="w", text=text, font=f, fill=P["ptx"],
+                       tags="dyn")
+        return (x0, cy - 11 * k, x1, cy + 11 * k)
+
+    def _room_home_btn(self, cv, cx, cy, d, k, P, slot):
+        """집 단추 — 누르면 그 사람의 마이 보드 (slot 이 None 이면 내 것)."""
+        r = d / 2.0
+        self._rr_soft(cv, cx - r, cy - r, cx + r, cy + r, d * 0.31, fill=P["card"],
+                      tags=self.CAL_TAGS)
+        mine = slot is None
+        self._bd_ic(cv, "l_home" if (not mine or self._board_on()) else "l_cal", cx, cy,
+                    d * 0.62, P["ink"], tags=self.CAL_TAGS)
+        box = (cx - r - 3 * k, cy - r - 3 * k, cx + r + 3 * k, cy + r + 3 * k)
+        if mine:
+            self._room_cal_btn = box
+        else:
+            self._room_board_btns[slot] = box
+
+    def _room_state_tag(self, cv, p, x, cy, k, P, slot, boxed):
+        """무대 왼쪽 위 — 지금 무엇을 하고 있나. 오른쪽 끝 x 를 돌려준다.
+
+        차례가 뜻이다: 같이 뽀모도로 하는 중(누르면 낄 수 있다) → 하드모드 집중 →
+        고른 상태(게임·영화·밥·자리비움) → 집중 / 자는 중 / 잠깐 쉼.
+        """
+        f = self._room_px(12, k, 2)
+        ic, dot, team = None, None, False
+        tmb = (p or {}).get("tm")
+        key = str((p or {}).get("cp") or "")
+        ink = P["sub"]
+        if isinstance(tmb, dict) and tmb.get("i") and self._team_seat_alive(tmb, slot):
+            text, ic, ink, team = "같이 집중", "l_tom", "#34528f", True
+        elif (p or {}).get("hm"):
+            text, ic, ink = "빡집중", "l_fire", "#a4441f"
+        elif key and key != "online" and key in self.CHIP_KEYS:
+            row = self._chip_row(key)
+            text = row[4] if len(row) > 4 and row[4] else row[1]
+            ic = self._chip_icon(key, 17 * k)
+            ink = P["ink"]
+        elif p.get("s") == "work":
+            text, dot, ink = "집중", "#35b374", "#1f7a4b"
+        elif p.get("s") == "sleep":
+            text, ic = "자는 중", "l_moon"
+        else:
+            text, dot = "잠깐 쉼", "#b9adb9"
+        tw = self._room_tw(cv, text, f)
+        icw = (7 if dot else 14) * k
+        if ic is not None and not isinstance(ic, str):
+            icw = ic.width()
+        w = icw + 5 * k + tw
+        pad = 8 * k if (boxed or team) else 0
+        if pad:
+            # 고른 그림 위거나 누를 수 있는 것이면 제 바탕을 갖는다
+            self._rr_soft(cv, x, cy - 11 * k, x + w + pad * 2, cy + 11 * k, 8 * k,
+                          fill="#e6eeff" if team else P["card"], tags=self.CAL_TAGS)
+        tx = x + pad
+        if dot:
+            self._oval(cv, tx, cy - 3.5 * k, tx + 7 * k, cy + 3.5 * k, fill=dot,
+                       tags="dyn")
+        elif isinstance(ic, str):
+            self._bd_ic(cv, ic, tx + icw / 2, cy, 15 * k, ink, tags=self.CAL_TAGS)
+        elif ic is not None:
+            cv.create_image(tx, cy, image=ic, anchor="w", tags="dyn")
+        cv.create_text(tx + icw + 5 * k, cy, anchor="w", text=text, font=f, fill=ink,
+                       tags=self.CAL_TAGS if pad else "dyn")
+        x1 = x + w + pad * 2
+        if team and slot and slot != self.char:
+            self._room_team_hit.append((x - 2 * k, cy - 13 * k, x1 + 2 * k,
+                                        cy + 13 * k, slot))
+            if self._feat_new("team_join"):             # 새로움 점
+                self._feat_dot(cv, x1 - 1 * k, cy - 10 * k, 3.5 * k)
+            if self._feat_spot_on("home_team"):         # '보여 줘' 테두리
+                self._feat_ring(cv, x, cy - 11 * k, x1, cy + 11 * k, 8 * k)
+        return x1
+
     TEAM_ST_COL = {"집중": ("#ffd9e6", "#e8688c"),
                    "휴식": ("#dcefe0", "#57a86b"),
                    "쉬는 중": ("#e2ecf7", "#5b7fa8"),
@@ -31315,54 +32116,30 @@ class Mascot:
         WW8 = max(W, cv.winfo_width())
         self._tm_vow_box = []          # 잘린 각오 (커서를 올리면 다 보인다)
         self._tm_tom_box = []          # 토마토 (커서를 올리면 게이지)
-        # '친구들을 바탕화면에' 토글 — 방 섹션 왼쪽 위 (요청). 점과 글자를
-        # 세로 정중앙에, 제목은 그 오른쪽으로.
-        on7 = bool(self.us.get("pomo_strip", True))
-        f7 = uf(7, True)
-        lab7 = "친구들을 바탕화면에"
-        tw7 = self._mw(lab7, f7)
-        ph7 = u(16)
-        px0 = pad - ox8 + u(6)
-        px1 = px0 + tw7 + u(26)
-        col7 = "#2a9d5c" if on7 else cd["sub"]
-        self._rr_soft(cv, px0, y0 - ph7 / 2, px1, y0 + ph7 / 2, ph7 / 2,
-                      fill="#e6f6ec" if on7 else "#f5f2f7",
-                      outline="" if on7 else line, width=1)
-        r7 = u(3.2)
-        self._oval(cv, px0 + u(9) - r7, y0 - r7, px0 + u(9) + r7, y0 + r7,
-                   fill=col7, outline="")
-        cv.create_text(px0 + u(16) + tw7 / 2, y0, text=lab7, font=f7,
-                       fill=col7)
-        self._pomo_hits.append((px0, y0 - ph7 / 2, px1, y0 + ph7 / 2,
-                                ("tmstrip",)))
-        cv.create_text(px1 + u(8), y0, anchor="w",
-                       text="같이 기다리는 중" if wait else "같이 하는 중",
-                       font=uf(9, True), fill=cd["sub"])
-        n_txt = "%d명" % len(who)
-        cv.create_text(WW8 - pad - ox8 - u(9), y0, anchor="e",
-                       text=n_txt, font=uf(8, True), fill=cd["sub"])
+        # 왼쪽은 제목과 인원, 오른쪽은 알약 — '바탕화면에'(친구들을 바탕화면에 · 요청)와
+        # 기다리는 동안의 '모두 준비되면 자동 시작'(요청 · 부른 사람만)
+        xl9, xr9 = pad - ox8 + u(3), WW8 - pad - ox8
+        ttl9 = "기다리는 중" if wait else "같이 하는 중"
+        f9 = uf(11, 2)
+        self._gtext(cv, xl9, y0, anchor="w", text=ttl9, font=f9, fill=cd["text"])
+        self._gtext(cv, xl9 + self._mw(ttl9, f9) + u(6), y0, anchor="w",
+                    text="%d명" % len(who), font=uf(9, True), fill=cd["sub"])
+        pills = [("바탕화면에", bool(self.us.get("pomo_strip", True)), "tmstrip",
+                  "l_eye", "l_eyeoff")]
         if wait and self._team_host():
-            # '모두 준비되면 자동 시작' 알약 (요청) — 점과 글자를 세로
-            # 정중앙에, 인원 수 왼쪽에 붙인다
-            auto9 = bool(tm.get("auto"))
-            f9 = uf(7, True)
-            lab9 = "모두 준비되면 자동 시작"
-            tw9 = self._mw(lab9, f9)
-            ph9 = u(16)
-            px1 = (WW8 - pad - ox8 - u(9) - self._mw(n_txt, uf(8, True))
-                   - u(8))
-            px0 = px1 - (tw9 + u(26))
-            col9 = "#2a9d5c" if auto9 else cd["sub"]
-            self._rr_soft(cv, px0, y0 - ph9 / 2, px1, y0 + ph9 / 2, ph9 / 2,
-                          fill="#e6f6ec" if auto9 else "#f5f2f7",
-                          outline="" if auto9 else line, width=1)
-            r9 = u(3.2)
-            self._oval(cv, px0 + u(9) - r9, y0 - r9, px0 + u(9) + r9,
-                       y0 + r9, fill=col9, outline="")
-            cv.create_text(px0 + u(16) + tw9 / 2, y0, text=lab9, font=f9,
-                           fill=col9)
-            self._pomo_hits.append((px0, y0 - ph9 / 2, px1, y0 + ph9 / 2,
-                                    ("tmauto",)))
+            pills.append(("준비되면 자동 시작", bool(tm.get("auto")), "tmauto",
+                          "l_check", "l_play"))
+        f7 = uf(8, True)
+        for lab7, on7, act7, ion, ioff in pills:
+            pw7, ph7 = self._mw(lab7, f7) + u(25), u(20)
+            px0 = xr9 - pw7
+            self._rr_soft(cv, px0, y0 - ph7 / 2, xr9, y0 + ph7 / 2, u(7),
+                          fill="#e6f6ec" if on7 else "#ffffff")
+            col7 = "#1f7a4b" if on7 else cd["sub"]
+            self._bd_ic(cv, ion if on7 else ioff, px0 + u(11), y0, u(12), col7)
+            cv.create_text(px0 + u(19), y0, anchor="w", text=lab7, font=f7, fill=col7)
+            self._pomo_hits.append((px0, y0 - ph7 / 2, xr9, y0 + ph7 / 2, (act7,)))
+            xr9 = px0 - u(5)
         ready9 = self._team_ready_set() if wait else set()
         cy0 = y0 + u(12)
         ch = u(150)                    # 토마토가 머리 위로 가서 아래는 이름까지
@@ -32365,6 +33142,7 @@ class Mascot:
                          "pill": bool(st.get("pill", True)),
                          "show": bool(st.get("show", True))}
         self._safe("settings", self._save_settings)
+        self._safe("relayout", self._relayout_card)     # 카드 아래 줄이 생기거나 없어진다
 
     def _dl_hist(self):
         v = self.us.get("dl_hist")
@@ -33163,8 +33941,8 @@ class Mascot:
         win.bind("<Escape>", lambda _e: win.destroy())
 
     # ── 뽀모도로 창의 탭 본문 ───────────────────────────────────────
-    DL_QUICK = (("+1시간", "1시간"), ("+3시간", "3시간"), ("자정", "24:00"),
-                ("06:00", "06:00"))
+    DL_QUICK = (("1시간 뒤", "1시간"), ("3시간 뒤", "3시간"), ("자정", "24:00"),
+                ("아침 6시", "06:00"))
 
     def _dl_ents(self, cv):
         """입력칸 둘 — 캔버스가 바뀌면(창을 다시 열면) 새로 만든다. 부모는 캔버스
@@ -33177,8 +33955,9 @@ class Mascot:
             except Exception:
                 pass
         cd = self.card
-        mk = lambda: tk.Entry(cv, bd=0, relief="flat", bg="#fffdf7", fg=cd["text"],
-                              font=self._uf(9), highlightthickness=0)
+        mk = lambda: tk.Entry(cv, bd=0, relief="flat", bg=self._box_tone(), fg=cd["text"],
+                              insertbackground=cd["deep"], font=self._uf(10, True),
+                              highlightthickness=0)
         got = {"cv": cv, "name": mk(), "when": mk()}
         got["when"].bind("<Return>", lambda _e: self._safe("dl_go", self._dl_go))
         got["name"].bind("<Return>", lambda _e: got["when"].focus_set())
@@ -33210,10 +33989,42 @@ class Mascot:
     def _dl_base_h(self):
         """데드라인 탭 내용 높이 (배율 1 눈금) — _dl_draw 와 같은 수."""
         n = min(3, len(self._dl_hist()))
-        rec = 22 + (n * 24 + 10 if n else 36)
+        rec = 12 + (n * 42 if n else 40)
         if self._dl()["on"]:
-            return 64 + 2 * 66 + 46 + 12 + 40 + 22 + rec + 32
-        return 64 + 178 + 12 + rec + 32
+            return 50 + 2 * 66 + 46 + 10 + 40 + 20 + rec + 30
+        return 50 + 214 + 20 + rec + 30
+
+    def _dl_field(self, cv, u, x0, y0, x1, y1, ent, hint, hot=False):
+        """글 넣는 칸 하나 — 비어 있으면 흐린 안내 글. 칸의 바탕은 창 바탕색."""
+        cd = self.card
+        self._rr_soft(cv, x0, y0, x1, y1, u(9), fill=self._box_tone(),
+                      outline=cd["fill"] if hot else "", width=1.5 if hot else 0)
+        try:
+            ent.configure(font=self._pomo_efont)
+        except Exception:
+            pass
+        cv.create_window(x0 + u(10), (y0 + y1) / 2, anchor="w", window=ent,
+                         width=int(x1 - x0 - u(20)), height=int((y1 - y0) - u(8)))
+        # 안내 글은 칸 위에 얹는 이름표다 — 누르면 칸으로 들어가고, 쓰면 사라진다
+        lab = getattr(ent, "_hint9", None)
+        if lab is None:
+            lab = ent._hint9 = tk.Label(cv, bd=0, bg=self._box_tone(), fg=cd["sub"], anchor="w")
+            lab.bind("<Button-1>", lambda _e: ent.focus_set())
+
+            def show(_e=None):
+                try:
+                    empty = not ent.get() and ent.focus_displayof() is not ent
+                    cv.itemconfigure(ent._hintit, state="normal" if empty else "hidden")
+                except Exception:
+                    pass
+            for ev in ("<KeyRelease>", "<FocusIn>", "<FocusOut>"):
+                ent.bind(ev, show, add="+")
+            ent._hintshow = show
+        lab.configure(text=hint, font=self._pomo_efont)
+        ent._hintit = cv.create_window(x0 + u(10), (y0 + y1) / 2, anchor="w", window=lab,
+                                       height=int((y1 - y0) - u(8)))
+        lab.lift()
+        ent._hintshow()
 
     def _dl_act(self, args):
         a = args[0] if args else ""
@@ -33254,157 +34065,162 @@ class Mascot:
         st = self._dl()
         now = time.time()
         keep = self._pomo_keep
-        cv.create_text(W / 2, u(26), text="데드라인 시계", font=uf(13, True),
-                       fill=cd["text"])
-        # 오른쪽 위 — 바탕화면에 표시
-        br = u(13)
-        tx8 = W - u(24)
+        # 오른쪽 위 — 바탕화면에 시계를 둘까
+        s, cyh = u(28), u(24)
         on9 = bool(st["show"])
-        self._safe("soft_btn", self._soft_dot, cv, tx8, u(26), br,
-                   cd["fill"] if on9 else "#ffffff", outline=line, width=1,
-                   shadow=True)
-        ipx = int(u(18))
-        c9, f9 = ("#ffffff", cd["fill"]) if on9 else (cd["sub"], "#ffffff")
-        self._sw_img_center(cv, self._dl_icon_pil(ipx, c9, f9),
-                            ("dlbtn", ipx, c9, f9), tx8, u(26))
-        self._gtext(cv, tx8, u(47), text="바탕화면에", font=uf(6, True), fill=cd["sub"])
-        bx9 = (tx8 - br - u(3), u(26) - br - u(3), tx8 + br + u(3), u(26) + br + u(3))
-        self._pomo_hits.append(bx9 + (("dl", "show"),))
-        self._pomo_tips.append(bx9 + ("바탕화면에 시계 " + ("보임" if on9 else "숨김"),))
-        cy0 = u(64)
+        lab = "바탕화면에"
+        fl = uf(9, True)
+        w9 = self._mw(lab, fl) + u(32)
+        bx = (W - pad - w9, cyh - s / 2, W - pad, cyh + s / 2)
+        self._rr_soft(cv, *bx, u(9), fill="#ffffff")
+        self._bd_ic(cv, "l_eye" if on9 else "l_eyeoff", bx[0] + u(14), cyh, u(15),
+                    cd["deep"] if on9 else cd["sub"])
+        cv.create_text(bx[0] + u(25), cyh, anchor="w", text=lab, font=fl,
+                       fill=cd["text"] if on9 else cd["sub"])
+        self._pomo_hits.append(bx + (("dl", "show"),))
+        self._pomo_tips.append(bx + ("바탕화면에 시계 " + ("보임" if on9 else "숨김"),))
+        cy0 = u(50)
         if st["on"]:
             # 도는 중 — 작은 시계 + 이름·목표 + 단추
             R9 = 66
             cy1 = cy0 + u(2 * R9 + 46)          # 글자 아래 여백만 남긴다
-            self._rr_soft(cv, pad, cy0, W - pad, cy1, u(18), fill="#ffffff",
-                          outline=line, width=1)
+            self._rr_soft(cv, pad, cy0, W - pad, cy1, u(13), fill="#ffffff")
             Rp = int(u(R9 * 0.78))
             key = ("mini", int(now), round(st["goal"], 1), Rp, st["name"], st["ext"],
                    cd["fill"])
             ph = self._sw_ph(key, lambda: self._dl_sheet(st, now, R=Rp, pill=False))
-            # 시계 + 글자 셋을 **한 묶음**으로 카드 세로 정중앙에 (요청). 그림
-            # 아래쪽은 알약 자리라 비어 있어 그림을 가운데 두면 글자가 처진다 —
-            # 묶음 높이(그림 위 여백 8 + 지름 + 글자 세 줄)로 위끝을 잡는다.
+            # 시계 + 글자 셋을 **한 묶음**으로 카드 세로 정중앙에 (요청)
             gh9 = 8 + 2 * Rp + u(16) + u(38) + u(10)
             top9 = cy0 + max(u(4), ((cy1 - cy0) - gh9) / 2.0)
             if ph is not None:
                 cv.create_image(W / 2, top9, anchor="n", image=ph)
                 keep.append(ph)
             left = float(st["goal"]) - now
-            colr = self._dl_color(left)
             ty = top9 + 8 + 2 * Rp + u(16)            # 시계 아래끝 + 16
-            cv.create_text(W / 2, ty, text=st["name"] or "목표", font=uf(11, True),
+            cv.create_text(W / 2, ty, text=st["name"] or "목표", font=uf(11, 2),
                            fill=cd["text"])
             t2 = ((self._dl_fmt(left) + " 남음") if left > 0
                   else ("+" + self._dl_fmt(left) + " 초과"))
-            cv.create_text(W / 2, ty + u(20), text=t2, font=uf(14, True),
-                           fill=colr)
+            cv.create_text(W / 2, ty + u(20), text=t2, font=uf(15, 2),
+                           fill=cd["deep"] if left < 3600 else cd["text"])
             sub9 = "%s 까지" % time.strftime("%H:%M", time.localtime(st["goal"]))
             if st["ext"]:
                 sub9 += " · 연장 %d번" % st["ext"]
-            cv.create_text(W / 2, ty + u(38), text=sub9, font=uf(8), fill=cd["sub"])
+            cv.create_text(W / 2, ty + u(38), text=sub9, font=uf(9, True), fill=cd["sub"])
             if stk is not None:
                 stk()
-            by0 = cy1 + u(12)
+            by0 = cy1 + u(10)
             by1 = by0 + u(40)
             rows = [("끝냈어", ("dl", "done"), True), ("+30분", ("dl", "ext", 1800), False),
                     ("그만두기", ("dl", "quit"), False)]
             bw = (W - pad * 2 - u(8) * 2) / 3.0
             for i, (lab, act, main_b) in enumerate(rows):
                 x0 = pad + i * (bw + u(8))
-                x1 = x0 + bw
-                # 보조 단추는 흰 바탕 + 굵은 글자 (요청 — 분홍 섞인 회색이 탁했다)
-                fl, ol, wd, ik = ((cd["fill"], "", 0, "#ffffff") if main_b
-                                  else ("#ffffff", line, 1, cd["text"]))
-                self._rr_soft(cv, x0, by0, x1, by1, u(13), fill=fl, outline=ol, width=wd)
-                cv.create_text((x0 + x1) / 2, (by0 + by1) / 2, text=lab,
-                               font=uf(9, True), fill=ik)
-                self._pomo_hits.append((x0, by0, x1, by1, act))
-            # (크기·고정·글자 알약 줄은 뺐다 — 우클릭 메뉴에 있다 · 요청)
-            ry = by1 + u(22)
+                self._pomo_btn(cv, x0, by0, x0 + bw, by1, lab, main=main_b, u=u, uf=uf,
+                               size=11)
+                self._pomo_hits.append((x0, by0, x0 + bw, by1, act))
+            ry = by1 + u(20)
         else:
             # 새로 정하기 — 이름 · 언제까지 · 빠른 단추 · 시작
-            cy1 = cy0 + u(178)
-            self._rr_soft(cv, pad, cy0, W - pad, cy1, u(18), fill="#ffffff",
-                          outline=line, width=1)
+            cy1 = cy0 + u(214)
+            self._rr_soft(cv, pad, cy0, W - pad, cy1, u(13), fill="#ffffff")
             ent = self._dl_ents(cv)
-            cv.create_text(pad + u(16), cy0 + u(18), anchor="w", text="무엇을",
-                           font=uf(8), fill=cd["sub"])
-            self._rr_soft(cv, pad + u(14), cy0 + u(28), W - pad - u(14), cy0 + u(52),
-                          u(8), fill="#fffdf7", outline=line, width=1)
-            cv.create_window(pad + u(22), cy0 + u(40), anchor="w", window=ent["name"],
-                             width=int(W - pad * 2 - u(44)), height=int(u(18)))
-            cv.create_text(pad + u(16), cy0 + u(68), anchor="w", text="언제까지",
-                           font=uf(8), fill=cd["sub"])
-            self._rr_soft(cv, pad + u(14), cy0 + u(78), pad + u(118), cy0 + u(102),
-                          u(8), fill="#fffdf7", outline=line, width=1)
-            cv.create_window(pad + u(22), cy0 + u(90), anchor="w", window=ent["when"],
-                             width=int(u(88)), height=int(u(18)))
-            f7 = uf(7, True)
-            for k, (lab, val) in enumerate(self.DL_QUICK):
-                xx = pad + u(126) + (k % 2) * u(60)
-                yy = cy0 + u(78) + (k // 2) * u(28)
-                self._rr_soft(cv, xx, yy, xx + u(54), yy + u(22), u(11),
-                              fill="#fff3cf", outline="#e8cf8a", width=1)
-                cv.create_text(xx + u(27), yy + u(11) - u(0.5), text=lab, font=f7,
-                               fill=cd["text"])
-                self._pomo_hits.append((xx, yy, xx + u(54), yy + u(22),
-                                        ("dl", "quick", val)))
-            gx0, gy0 = pad + u(14), cy0 + u(136)
-            self._rr_soft(cv, gx0, gy0, gx0 + u(104), gy0 + u(28), u(14),
-                          fill=cd["fill"], outline="", width=0)
-            cv.create_text(gx0 + u(52), gy0 + u(14), text="시작", font=uf(10, True),
-                           fill="#ffffff")
-            self._pomo_hits.append((gx0, gy0, gx0 + u(104), gy0 + u(28), ("dl", "go")))
+            self._pomo_efont = uf(10, True)
+            xl, xr = pad + u(13), W - pad - u(13)
+            fh = uf(10, 2)
+            cv.create_text(xl, cy0 + u(17), anchor="w", text="무엇을 끝낼까요", font=fh,
+                           fill=cd["text"])
+            self._dl_field(cv, u, xl, cy0 + u(29), xr, cy0 + u(61), ent["name"],
+                           "예) 소매 묘사", True)
+            cv.create_text(xl, cy0 + u(78), anchor="w", text="언제까지", font=fh,
+                           fill=cd["text"])
             err = getattr(self, "_dl_err", ("", 0.0))
             if err[0] and now - err[1] < 4.0:
-                cv.create_text(gx0 + u(112), gy0 + u(14), anchor="w", text=err[0],
-                               font=uf(7), fill="#d9534f", width=int(W - gx0 - u(130)))
-            else:
-                cv.create_text(gx0 + u(112), gy0 + u(14), anchor="w",
-                               text="23:00 처럼 시각, 3시간 처럼 길이", font=uf(7),
-                               fill=cd["sub"], width=int(W - gx0 - u(130)))
+                cv.create_text(xr, cy0 + u(78), anchor="e", text=err[0],
+                               font=uf(8, True), fill="#c23b45")
+            when = str(ent["when"].get() or "").strip()
+            g = u(5)
+            cw = (xr - xl - g * (len(self.DL_QUICK) - 1)) / float(len(self.DL_QUICK))
+            f7 = uf(9, True)
+            for i, (lab, val) in enumerate(self.DL_QUICK):
+                xx, yy = xl + i * (cw + g), cy0 + u(90)
+                on = when == val
+                self._rr_soft(cv, xx, yy, xx + cw, yy + u(28), u(8),
+                              fill=cd["text"] if on else cd["soft"])
+                cv.create_text(xx + cw / 2, yy + u(14), text=lab, font=f7,
+                               fill=_dk_keep(_DARK_BLACK) if (on and _DARK_ON) else
+                               ("#ffffff" if on else cd["text"]))
+                self._pomo_hits.append((xx, yy, xx + cw, yy + u(28), ("dl", "quick", val)))
+            self._dl_field(cv, u, xl, cy0 + u(124), xr, cy0 + u(156), ent["when"],
+                           "직접 적기 · 23:00 또는 90분")
+            goal = self._dl_parse(when, now) if when else 0.0
+            lab = "시작하기"
+            if goal:
+                lt, ln = time.localtime(goal), time.localtime(now)
+                lab = "%s%s까지 시작하기" % ("내일 " if lt.tm_yday != ln.tm_yday else "",
+                                       time.strftime("%H:%M", lt))
+            self._pomo_btn(cv, xl, cy0 + u(165), xr, cy0 + u(202), lab, main=True, u=u,
+                           uf=uf, size=11)
+            self._pomo_hits.append((xl, cy0 + u(165), xr, cy0 + u(202), ("dl", "go")))
             if stk is not None:
                 stk()
-            ry = cy1 + u(12) + u(16)
+            ry = cy1 + u(20)
         # 최근 기록
-        rows = self._dl_hist()[:3]
-        f_h = uf(9, True)
-        self._gtext(cv, W / 2, ry, text="최근 기록", font=f_h, fill=cd["sub"])
-        y0l = ry + u(14)
+        hist = self._dl_hist()
+        rows = hist[:3]
+        self._gtext(cv, pad + u(3), ry, anchor="w", text="최근 기록", font=uf(11, 2),
+                    fill=cd["text"])
+        ext = sum(1 for r in hist if int(r.get("ext") or 0) > 0)
+        if hist:
+            self._gtext(cv, W - pad - u(3), ry, anchor="e",
+                        text="%d번 중 %d번 연장" % (len(hist), ext), font=uf(9, True),
+                        fill=cd["sub"])
+        y0l = ry + u(12)
         n = len(rows)
-        y1l = y0l + (n * u(24) + u(10) if n else u(36))
-        self._rr_soft(cv, pad, y0l, W - pad, y1l, u(14), fill="#ffffff",
-                      outline=line, width=1)
+        y1l = y0l + (n * u(42) if n else u(40))
+        self._rr_soft(cv, pad, y0l, W - pad, y1l, u(13), fill="#ffffff")
         if not n:
             self._gtext(cv, W / 2, (y0l + y1l) / 2, text="아직 기록이 없어요",
-                        font=uf(8), fill=cd["sub"])
+                        font=uf(9, True), fill=cd["sub"])
+        xl, xr = pad + u(13), W - pad - u(13)
         for j, r9 in enumerate(rows):
-            yy = y0l + u(5) + u(24) * (j + 0.5)
+            yy = y0l + u(42) * (j + 0.5)
+            if j:
+                cv.create_line(xl, yy - u(21), xr, yy - u(21), fill=cd["line"],
+                               width=max(1, int(u(1))))
             ok9 = bool(r9.get("ok"))
             over9 = int(r9.get("over") or 0)
             if ok9 and over9 <= 60:          # 라벨은 성공·늦음·실패 (요청)
-                tag, tc = "성공", "#4a9c80"
+                tag, tc, ic = "성공", "#1f7a4b", "l_check"
             elif ok9:
-                tag, tc = "늦음", "#b8802a"
+                tag, tc, ic = "늦음", "#8a5a14", "l_clock"
             else:
-                tag, tc = "실패", "#a33f3f"
-            self._safe("soft_btn", self._soft_dot, cv, pad + u(16), yy, u(4),
-                       "#6fc4a6" if ok9 else "#e8a0a0")
-            nm9 = self._fit_text(cv, str(r9.get("name") or "목표"), uf(9, True), u(110))
-            cv.create_text(pad + u(28), yy, anchor="w", text=nm9, font=uf(9, True),
-                           fill=cd["text"])
-            cv.create_text(W / 2 + u(18), yy, anchor="w", text=tag, font=uf(8, True),
-                           fill=tc)
+                tag, tc, ic = "실패", "#a33f3f", "l_x"
+            ft = uf(9, 2)
+            tw = self._mw(tag, ft)
+            cv.create_text(xr, yy, anchor="e", text=tag, font=ft, fill=tc)
+            self._bd_ic(cv, ic, xr - tw - u(8), yy, u(12), tc)
+            x = xr - tw - u(19)
+            if int(r9.get("ext") or 0) > 0:
+                t = "%d번 연장" % int(r9["ext"])
+                fe = uf(8, True)
+                w = self._mw(t, fe) + u(11)
+                self._rr_soft(cv, x - w, yy - u(8), x, yy + u(8), u(5), fill=cd["panel"])
+                cv.create_text(x - w / 2, yy, text=t, font=fe, fill=cd["sub"])
+                x -= w + u(6)
+            f = uf(10, 2)
+            nm9 = self._fit_text(cv, str(r9.get("name") or "목표"), f, x - xl)
+            cv.create_text(xl, yy - u(7), anchor="w", text=nm9, font=f, fill=cd["text"])
             try:
-                ds = time.strftime("%m/%d %H:%M", time.localtime(float(r9.get("goal") or 0)))
+                lt = time.localtime(float(r9.get("goal") or 0))
+                ds = "%d월 %d일 %02d:%02d" % (lt.tm_mon, lt.tm_mday, lt.tm_hour, lt.tm_min)
             except Exception:
                 ds = ""
-            cv.create_text(W - pad - u(12), yy, anchor="e", text=ds, font=uf(7),
+            cv.create_text(xl, yy + u(8), anchor="w", text=ds, font=uf(8, True),
                            fill=cd["sub"])
         self._gtext(cv, W / 2, y1l + u(16),
-                    text="창을 닫으면 바탕화면에 시계가 나타나요 · 우클릭으로 메뉴를 열어요",
-                    font=uf(8), fill=cd["sub"])
+                    text="창을 닫으면 바탕화면에 시계가 나타나요", font=uf(9, True),
+                    fill=cd["sub"])
 
     # ── 뽀모도로 창의 탭·메뉴 단추 ─────────────────────────────────────────
     def _pomo_tab(self):
@@ -33449,13 +34265,11 @@ class Mascot:
         cd = self.card
         on = (bool(getattr(self, "_pomo_menu", False))
               or getattr(self, "_stk_edit", None) == "pomo")
-        self._soft_dot(cv, cx, cy, r, cd["fill"] if on else cd["track"],
-                       tags="dyn")
-        col = "#ffffff" if on else cd["fill"]
-        lw = max(1, int(self._ui(1.4)))
-        for k in (-0.4, 0.0, 0.4):
-            cv.create_line(cx - r * 0.45, cy + r * k, cx + r * 0.45, cy + r * k,
-                           fill=col, width=lw, capstyle="round", tags="dyn")
+        if on:
+            self._rr_soft(cv, cx - r * 1.5, cy - r * 1.35, cx + r * 1.5, cy + r * 1.35,
+                          r * 0.9, fill=cd["fill"], tags="dyn")
+        self._bd_ic(cv, "l_menu", cx, cy, int(r * 2.4), cd["on"] if on else cd["sub"],
+                    tags="dyn")
         self._pomo_burger_box = (cx - r - 3, cy - r - 3, cx + r + 3, cy + r + 3)
         if (self._feat_new("pomo_vol") and self._team_gate() and not on):
             self._feat_dot(cv, cx + r * 0.85, cy - r * 0.85, r=self._ui(2.6))
@@ -33468,72 +34282,433 @@ class Mascot:
         self._pomo_menu_click()
         return True
 
+    def _pomo_base_h(self):
+        """뽀모도로 탭 내용 높이 (배율 1 눈금) — _pomo_main_draw 와 같은 수."""
+        h = 304 + (108 if self.us.get("pomo_edit") else 0) + 36
+        if self.cfg.get("pomo_stats", True):
+            if self.us.get("pomo_week", True):
+                h += 84
+                # 같이한 기록이 있는 주면 친구 줄 (요청)
+                if self._safe_str(self._pomo_team_line,
+                                  getattr(self, "_pomo_wk_off", 0)):
+                    h += self._tf_row_h()
+            else:
+                h += 28
+        # 같이 하는 사람들 — 줄 수만큼 (한 줄에 넷이 기본, 창을 옆으로
+        # 넓히면 한 줄에 더 들어가 줄이 준다 · 요청)
+        rows9 = int(getattr(self, "_tm_rows", 0) or 0)
+        return h + ((158 * rows9 + 28) if (self._tm and rows9) else 0) + 32
+
+    def _pomo_ring_pil(self, D, th, step, col, track, face, dots):
+        """남은 시간 고리 한 장 — 흰 바탕 + 둥근 끝의 고리 + 아래 점 넷 (4배로 그려
+        줄인다). step 은 240 칸 눈금이라 그림이 끝없이 늘지 않는다 (지뢰 18)."""
+        S = 4
+        n = int(D) * S
+        t = float(th) * S
+        im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.ellipse([0, 0, n - 1, n - 1], fill=track)
+        d.ellipse([t, t, n - 1 - t, n - 1 - t], fill=face)
+        if step > 0:
+            a1 = -90 + 360.0 * step / 240.0
+            c, r = n / 2.0, n / 2.0 - t / 2.0
+            if step >= 240:
+                d.ellipse([0, 0, n - 1, n - 1], fill=col)
+            else:
+                d.pieslice([0, 0, n - 1, n - 1], -90, a1, fill=col)
+            d.ellipse([t, t, n - 1 - t, n - 1 - t], fill=face)
+            for a in (-90, a1):
+                x = c + math.cos(math.radians(a)) * r
+                y = c + math.sin(math.radians(a)) * r
+                d.ellipse([x - t / 2, y - t / 2, x + t / 2, y + t / 2], fill=col)
+        full, half, many = dots
+        r = n * 0.0215
+        for i in range(many):
+            x = n / 2.0 + (i - (many - 1) / 2.0) * n * 0.072
+            y = n * 0.70
+            b = [x - r, y - r, x + r, y + r]
+            d.ellipse(b, fill=col if i < full else track)
+            if i == full and half:
+                d.pieslice(b, 90, 270, fill=col)
+        return im.resize((int(D), int(D)), Image.LANCZOS)
+
+    def _pomo_btn(self, cv, x0, y0, x1, y1, text="", icon="", main=False, on=True,
+                  uf=None, u=None, size=10):
+        """뽀모도로 창의 단추 하나 — 글자가 칸을 넘으면 줄여 맞춘다."""
+        cd = self.card
+        ink = cd["on"] if main else (cd["text"] if on else "#b9afbb")
+        self._rr_soft(cv, x0, y0, x1, y1, u(12), fill=cd["fill"] if main else "#ffffff",
+                      outline="" if main else cd["line"], width=0 if main else 1)
+        cx, cy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        iw = u(15) if icon else 0
+        if text:
+            f = uf(size, 2)
+            for s9 in range(size, 5, -1):
+                f = uf(s9, 2)
+                if self._mw(text, f) + iw + (u(5) if icon else 0) <= (x1 - x0) - u(10):
+                    break
+            tw = self._mw(text, f)
+            if icon:
+                x = cx - (iw + u(5) + tw) / 2.0
+                self._bd_ic(cv, icon, x + iw / 2.0, cy, iw, ink)
+                cv.create_text(x + iw + u(5), cy, anchor="w", text=text, font=f, fill=ink)
+            else:
+                cv.create_text(cx, cy, text=text, font=f, fill=ink)
+        elif icon:
+            self._bd_ic(cv, icon, cx, cy, u(17), ink)
+
+    def _pomo_time_put(self, cv, txt):
+        """남은 시간 숫자만 갈아 끼운다 — 자릿수가 달라졌으면 False (다시 그린다)."""
+        its = getattr(self, "_pomo_tit", None) or []
+        if len(its) != len(txt):
+            return False
+        for it, ch in zip(its, txt):
+            cv.itemconfigure(it, text=ch)
+        return True
+
+    def _pomo_main_draw(self, cv, u, uf, W, pad, H):
+        """뽀모도로 탭 본문 — 고리 시계 · 단추 · (시간 조절) · 오늘과 이번 주.
+        끝난 y 를 돌려준다."""
+        cd = self.card
+        keep = self._pomo_keep
+        st = self._pomo()
+        left = self._pomo_left(st)
+        ph = st["phase"]
+        name = {"focus": "집중", "short": "짧은 휴식", "long": "긴 휴식"}.get(ph, "집중")
+        tone = cd["fill"] if ph == "focus" else "#7cc0ac"
+        # ── 고리 시계 ──
+        cy, D = u(142), int(u(180))
+        total = max(1.0, self._pomo_mins(ph) * 60.0)
+        step = int(round(max(0.0, min(1.0, left / total)) * 240))
+        done = int(st["round"]) % self.POMO_ROUNDS
+        if st["round"] and done == 0:
+            done = self.POMO_ROUNDS
+        half = ph == "focus" and (st["on"] or left < total - 0.5) and done < self.POMO_ROUNDS
+        th = max(4, int(u(13)))
+        ck = [_dk(c) for c in (tone, cd["track"], "#ffffff")]
+        dots = (done, bool(half), self.POMO_ROUNDS)
+        im = self._sw_ph(("pring", D, th, step, dots) + tuple(ck),
+                         lambda: self._pomo_ring_pil(D, th, step, ck[0], ck[1], ck[2], dots))
+        if im is not None:
+            cv.create_image(W / 2, cy, image=im)
+            keep.append(im)
+        fp = uf(10, 2)
+        pw = self._mw(name, fp) + u(18)
+        self._rr_soft(cv, W / 2 - pw / 2, cy - u(46), W / 2 + pw / 2, cy - u(27), u(7),
+                      fill=cd["soft"] if ph == "focus" else "#e3f3ee")
+        cv.create_text(W / 2, cy - u(36.5), text=name, font=fp, fill=cd["text"])
+        # 숫자는 칸 폭을 고정해 하나씩 세운다 — 1 과 0 의 폭이 달라 초마다 떨렸다
+        txt = "%d:%02d" % (int(left) // 60, int(left) % 60)
+        size = 37
+        while True:
+            ft = uf(size, 2)
+            dw = max(self._mw(c, ft) for c in "0123456789")
+            cells = [dw if c.isdigit() else self._mw(c, ft) for c in txt]
+            if sum(cells) <= D * 0.70 or size <= 18:
+                break
+            size -= 1
+        x = W / 2 - sum(cells) / 2.0
+        self._pomo_tit = []
+        for c, w9 in zip(txt, cells):
+            self._pomo_tit.append(cv.create_text(x + w9 / 2.0, cy + u(3), text=c, font=ft,
+                                                 fill=cd["text"], tags=("dyn", "pomo_time")))
+            x += w9
+        # 스티커는 여기까지의 그림 위, **단추 아래** (단추를 가리면 누를 수 없다)
+        self._safe("stk_pomo", self._stk_draw, cv, "pomo", W, H)
+        # ── 단추 줄 ──
+        self._pomo_hits = []
+        self._pomo_hard_btn = None
+        by0, by1 = u(243), u(282)
+        sq, g = by1 - by0, u(7)
+        x0, x1 = pad, W - pad
+        tm9 = self._tm
+        if self._pomo_hard_gate():
+            hard = bool(st.get("hard"))
+            hx = x1 - sq
+            self._rr_soft(cv, hx, by0, x1, by1, u(12), fill="#ffe1cf" if hard else "#ffffff",
+                          outline="" if hard else cd["line"], width=0 if hard else 1)
+            self._bd_ic(cv, "l_fire", hx + sq / 2, (by0 + by1) / 2, u(18),
+                        "#b0471c" if hard else cd["text"])
+            self._pomo_hard_btn = (hx, by0, x1, by1)
+            x1 = hx - g
+        if not tm9:
+            for icon, act, side in (("l_refresh", "reset", 0), ("l_next", "skip", 1)):
+                bx = x0 if side == 0 else x1 - sq
+                self._pomo_btn(cv, bx, by0, bx + sq, by1, icon=icon, u=u, uf=uf)
+                self._pomo_hits.append((bx, by0, bx + sq, by1, act))
+                self._pomo_tips9.append((bx, by0, bx + sq, by1,
+                                         "처음으로" if act == "reset" else "건너뛰기"))
+                if side == 0:
+                    x0 = bx + sq + g
+                else:
+                    x1 = bx - g
+            lab = ("잠깐 멈춤" if st["on"] else
+                   ("이어서 하기" if left < total - 0.5 else "시작하기"))
+            self._pomo_btn(cv, x0, by0, x1, by1, lab, "l_pause" if st["on"] else "l_play",
+                           True, u=u, uf=uf, size=12)
+            self._pomo_hits.append((x0, by0, x1, by1, "toggle"))
+        else:
+            # 같이하기 — 진행 조작은 **부른 사람만** 한다 (요청). 돌고 있는 동안에는
+            # 방 시계를 멈추지 않고, '잠깐 쉬기'로 나만 빠진다.
+            rest9 = "돌아왔어요" if self._tm_rest else "잠깐 쉬기"
+            if tm9.get("state") != "run" and self._team_host():
+                rows = [("다 같이 시작", "tmgo"), ("더 부르기", "tminv"),
+                        ("그만두기", "tmout")]
+            elif tm9.get("state") != "run":
+                rows = [("준비 취소" if self._tm_ready else "준비됐어요", "tmready"),
+                        ("오늘은 여기까지", "tmout")]
+            elif self._team_host() and not st["on"]:
+                # 사이클을 다 돌아 멈췄다 — 방장이 이어서 돌린다 (제보)
+                rows = [("다시 시작", "tmagain"), ("더 부르기", "tminv"),
+                        ("오늘은 여기까지", "tmout")]
+            elif self._team_host():
+                rows = [(rest9, "tmrest"), ("건너뛰기", "skip"),
+                        ("오늘은 여기까지", "tmout")]
+            elif not st["on"]:
+                rows = [("잠시 멈춤", "none"), ("오늘은 여기까지", "tmout")]
+            else:
+                rows = [(rest9, "tmrest"), ("오늘은 여기까지", "tmout")]
+            # 폭은 글자 길이만큼 — 똑같이 나누면 긴 글자만 깨알이 된다
+            wt = [self._mw(lab, uf(10, 2)) + u(12) for lab, _a in rows]
+            free = x1 - x0 - g * (len(rows) - 1)
+            bx = x0 - g
+            bw = 0.0
+            for (lab, act), w9 in zip(rows, wt):
+                bx, bw = bx + bw + g, free * w9 / float(sum(wt))
+                main = act in ("tmgo", "tmagain") or (act == "tmready"
+                                                      and not self._tm_ready) \
+                    or (act == "tmrest" and self._tm_rest)
+                self._pomo_btn(cv, bx, by0, bx + bw, by1, lab, main=main,
+                               on=act != "none", u=u, uf=uf)
+                if act != "none":
+                    self._pomo_hits.append((bx, by0, bx + bw, by1, act))
+        # 한 줄 안내 — 도는 중이면 다음 것, 멈춰 있으면 정해 둔 길이
+        if st["on"]:
+            if ph == "focus":
+                last = (int(st["round"]) + 1) % self.POMO_ROUNDS == 0
+                cap = "다음은 %d분 %s" % (self._pomo_mins("long" if last else "short"),
+                                       "긴 휴식" if last else "휴식")
+            else:
+                cap = "다음은 %d분 집중" % self._pomo_mins("focus")
+        else:
+            cap = "%d분 집중 · %d분 휴식 · 네 번째엔 %d분" % (
+                self._pomo_mins("focus"), self._pomo_mins("short"),
+                self._pomo_mins("long"))
+        self._gtext(cv, W / 2, u(293), text=cap, font=uf(9, True), fill=cd["sub"])
+        y = u(304)
+        if self.us.get("pomo_edit"):
+            y = self._pomo_edit_draw(cv, u, uf, W, pad, y, ph)
+        return self._pomo_stat_draw(cv, u, uf, W, pad, y)
+
+    def _pomo_edit_draw(self, cv, u, uf, W, pad, y0, ph):
+        """시간 조절 칸 — 집중·짧은 휴식·긴 휴식의 길이를 − / + 로."""
+        cd = self.card
+        y1 = y0 + u(100)
+        self._rr_soft(cv, pad, y0, W - pad, y1, u(13), fill="#ffffff")
+        rows = (("focus", "집중"), ("short", "짧은 휴식"), ("long", "긴 휴식"))
+        rh = (y1 - y0 - u(8)) / 3.0
+        for i, (ph9, lab) in enumerate(rows):
+            ry = y0 + u(4) + rh * (i + 0.5)
+            cur = self._pomo_mins(ph9)
+            lo, hi = self.POMO_RANGE[ph9]
+            stp = self.POMO_STEP[ph9]
+            if i:
+                cv.create_line(pad + u(13), ry - rh / 2, W - pad - u(13), ry - rh / 2,
+                               fill=cd["line"], width=1)
+            cv.create_text(pad + u(13), ry, anchor="w", text=lab, font=uf(10, True),
+                           fill=cd["text"] if ph9 == ph else cd["sub"])
+            r = u(11.5)
+            for sign, cx in ((-1, W - pad - u(82)), (1, W - pad - u(22))):
+                hot = (cur > lo) if sign < 0 else (cur < hi)
+                self._rr_soft(cv, cx - r, ry - r, cx + r, ry + r, u(8), fill=cd["soft"])
+                self._bd_ic(cv, "l_minus" if sign < 0 else "l_plus", cx, ry, u(14),
+                            cd["text"] if hot else "#c4bac6")
+                if hot:
+                    self._pomo_hits.append((cx - r - u(2), ry - r - u(2), cx + r + u(2),
+                                            ry + r + u(2), ("len", ph9, sign * stp)))
+            cv.create_text(W - pad - u(52), ry, text="%d분" % cur, font=uf(11, 2),
+                           fill=cd["text"])
+        return y1 + u(8)
+
+    def _pomo_stat_draw(self, cv, u, uf, W, pad, y0):
+        """오늘 끝낸 것과 이번 주 막대 — 카드 하나에. 끝난 y 를 돌려준다."""
+        cd = self.card
+        stats = bool(self.cfg.get("pomo_stats", True))
+        opened = stats and bool(self.us.get("pomo_week", True))
+        y1 = y0 + u(36) + (0 if not stats else (u(84) if opened else u(28)))
+        self._rr_soft(cv, pad, y0, W - pad, y1, u(13), fill="#ffffff")
+        xl, xr = pad + u(13), W - pad - u(13)
+        cy = y0 + u(18.5)
+        cv.create_text(xl, cy, anchor="w", text="오늘", font=uf(10, 2), fill=cd["text"])
+        rows = [("l_tom", "집중", self._pomo_runs()), ("l_check", "세트", self._pomo_sets())]
+        if self._pomo_hard_gate():
+            rows.append(("l_fire", "하드", self._pomo_hruns()))
+        x = xr
+        fl, fn = uf(9, True), uf(12, 2)
+        for icon, lab, val in reversed(rows):
+            cv.create_text(x, cy, anchor="e", text=lab, font=fl, fill=cd["sub"])
+            x -= self._mw(lab, fl) + u(4)
+            cv.create_text(x, cy, anchor="e", text="%d" % val, font=fn,
+                           fill=cd["text"] if val else cd["sub"])
+            x -= self._mw("%d" % val, fn) + u(4)
+            self._bd_ic(cv, icon, x - u(7.5), cy, u(15), cd["deep"] if val else cd["sub"])
+            x -= u(15) + u(12)
+        self._tf_boxes = []
+        if not stats:
+            return y1
+        yl = y0 + u(36)
+        cv.create_line(xl, yl, xr, yl, fill=cd["line"], width=max(1, int(u(1))))
+        off = max(0, int(getattr(self, "_pomo_wk_off", 0) or 0))
+        ttl = "이번 주" if off == 0 else ("지난주" if off == 1 else "%d주 전" % off)
+        wk = self._safe_str(self._pomo_week, off) or []
+        tot = sum(n for _w, n, _t in wk)
+        ft = uf(10, 2)
+        ty = yl + (u(18) if opened else u(14))
+        cv.create_text(xl, ty, anchor="w", text=ttl, font=ft, fill=cd["text"])
+        tw = self._mw(ttl, ft)
+        self._bd_ic(cv, "l_up" if opened else "l_down", xl + tw + u(10), ty, u(12),
+                    cd["sub"])
+        self._pomo_hits.append((xl - u(4), ty - u(10), xl + tw + u(18), ty + u(10),
+                                ("week",)))
+        cnt = "집중 %d번" % tot
+        if not opened:
+            cv.create_text(xr, ty, anchor="e", text=cnt, font=uf(9, True), fill=cd["sub"])
+            return y1
+        cv.create_text(xl, ty + u(16), anchor="w", text=cnt, font=uf(9, True),
+                       fill=cd["sub"])
+        # ‹ › — 지난주 넘기기 (요청). 끝에 닿으면 흐리게
+        for tx, icon, on, d in ((xl + u(8), "l_left", off < 8, 1),
+                                (xl + u(30), "l_right", off > 0, -1)):
+            r, ay = u(9), ty + u(40)
+            self._rr_soft(cv, tx - r, ay - r, tx + r, ay + r, u(6), fill=cd["soft"])
+            self._bd_ic(cv, icon, tx, ay, u(12), cd["text"] if on else "#cbc1cd")
+            if on:
+                self._pomo_hits.append((tx - r - u(1), ay - r - u(2), tx + r + u(1),
+                                        ay + r + u(2), ("wkoff", d)))
+        tdays = self._safe_str(self._pomo_team_days, off) or set()
+        if wk:
+            gw = min(u(26), (xr - xl - u(66)) / 7.0)
+            gx = xr - gw * 7
+            base = yl + u(64)
+            topy = yl + (u(33) if tdays else u(20))
+            mx = max([n for _w, n, _t in wk] + [1])
+            bw = u(14)
+            if not tot:
+                # 빈 상자만 있으면 고장처럼 보인다
+                self._gtext(cv, gx + gw * 3.5, yl + u(34), text="아직 집중 기록이 없어요"
+                            if off == 0 else "이 주에는 기록이 없어요",
+                            font=uf(9, True), fill=cd["sub"])
+            for i, (wd, n, today) in enumerate(wk):
+                cx = gx + gw * (i + 0.5)
+                h = max(u(3), (base - topy) * n / float(mx))
+                col = cd["fill"] if today else self._mix(cd["track"], cd["sub"], 0.14)
+                self._rr_soft(cv, cx - bw / 2, base - h, cx + bw / 2, base,
+                              min(u(4), h / 2), fill=col if n else cd["track"])
+                ny = base - h
+                if n and i in tdays:         # 같이한 날 — 막대 위에 토마토
+                    im = self._safe_str(self._tomgauge_pic, u(14), 1.0)
+                    if im:
+                        cv.create_image(cx, ny - u(4), image=im)
+                        self._pomo_keep.append(im)
+                    ny -= u(12)
+                if n:
+                    cv.create_text(cx, ny - u(7), text="%d" % n, font=uf(8, True),
+                                   fill=cd["deep"] if today else cd["sub"])
+                cv.create_text(cx, base + u(10), text=wd, font=uf(8, 2 if today else True),
+                               fill=cd["text"] if today else cd["sub"])
+        if self._safe_str(self._pomo_team_line, off):
+            # 같이한 친구들 — 얼굴 / 토마토 ×N / 이름 (요청)
+            return self._safe_num(self._team_week_row, cv, u, uf, W, pad, cd["line"],
+                                  y1, off) or y1
+        return y1
+
+    def _pomo_head_draw(self, cv, u, uf, W, pad, line):
+        """맨 윗줄 — 왼쪽 탭, 오른쪽 같이하기(또는 시간 조절). 모든 탭이 같이 쓴다."""
+        cd = self.card
+        self._safe("pomo_tabs", self._pomo_tabs_draw, cv, u, uf, W, line)
+        self._pomo_inv_btn = self._pomo_time_btn = None
+        if self._pomo_tab() != "pomo":
+            return
+        s, cy = u(28), u(24)
+        x1 = W - pad
+        x0 = x1 - s
+        if self._team_gate():
+            on = bool(self._tm)
+            self._rr_soft(cv, x0, cy - s / 2, x1, cy + s / 2, u(9),
+                          fill=cd["fill"] if on else "#ffffff")
+            self._safe("inv_icon", self._invite_icon, cv, (x0 + x1) / 2, cy, s * 0.33, on)
+            n = len(self._team_people())
+            if n > 1:
+                self._soft_dot(cv, x1 - u(2), cy - s / 2 + u(2), u(7), cd["deep"])
+                cv.create_text(x1 - u(2), cy - s / 2 + u(2), text="%d" % n,
+                               font=uf(7, 2), fill=_dk_keep("#1c1c1d") if self._dark
+                               else "#ffffff")
+            self._pomo_inv_btn = (x0 - u(2), cy - s / 2 - u(2), x1 + u(2), cy + s / 2 + u(2))
+            self._pomo_tips9.append(self._pomo_inv_btn + ("같이하기",))
+        else:
+            on = bool(self.us.get("pomo_edit"))
+            self._rr_soft(cv, x0, cy - s / 2, x1, cy + s / 2, u(9),
+                          fill=cd["fill"] if on else "#ffffff")
+            self._bd_ic(cv, "l_sliders", (x0 + x1) / 2, cy, u(16),
+                        cd["on"] if on else cd["text"])
+            self._pomo_time_btn = (x0 - u(2), cy - s / 2 - u(2), x1 + u(2),
+                                   cy + s / 2 + u(2))
+            self._pomo_tips9.append(self._pomo_time_btn + ("시간 조절",))
+
     def _pomo_tabs_draw(self, cv, u, uf, W, line):
-        """왼쪽 위 탭 — [토마토 | 스톱워치] (아이폰 시계 앱처럼 · 요청).
-        안 보이는 쪽이 돌고 있으면 그 칸에 초록 점."""
+        """왼쪽 위 탭 — 고른 것만 이름까지 보인다 (요청). 안 보이는 쪽이 돌고
+        있으면 그 칸에 초록 점."""
         cd = self.card
         tab = self._pomo_tab()
-        keep = self._pomo_keep
-        x0 = u(12)
+        x0, cy = u(16), u(24)
         self._pomo_stk_btn = None
-        cy = u(26)
         if getattr(self, "_pomo_bar", None) is None:
             # 위 띠가 없는 창(맥) — 메뉴 단추를 탭 왼쪽에 둔다
-            br = u(13)
-            bx = u(24)
+            s = u(28)
             on = (bool(getattr(self, "_pomo_menu", False))
                   or getattr(self, "_stk_edit", None) == "pomo")
-            self._safe("soft_btn", self._soft_dot, cv, bx, cy, br,
-                       cd["fill"] if on else "#ffffff", outline=line, width=1,
-                       shadow=True)
-            for k in (-4.0, 0.0, 4.0):
-                cv.create_line(bx - u(5.5), cy + u(k), bx + u(5.5), cy + u(k),
-                               fill="#ffffff" if on else cd["sub"],
-                               width=max(1, int(u(1.6))), capstyle="round")
-            self._pomo_stk_btn = (bx - br - u(3), cy - br - u(3),
-                                  bx + br + u(3), cy + br + u(3))
-            if (self._feat_new("pomo_vol") and self._team_gate() and not on):
-                self._feat_dot(cv, bx + br - u(1), cy - br + u(1))
-            x0 = u(44)
+            self._rr_soft(cv, x0, cy - s / 2, x0 + s, cy + s / 2, u(9),
+                          fill=cd["fill"] if on else "#ffffff")
+            self._bd_ic(cv, "l_menu", x0 + s / 2, cy, u(16), cd["on"] if on else cd["text"])
+            self._pomo_stk_btn = (x0, cy - s / 2, x0 + s, cy + s / 2)
+            if self._feat_new("pomo_vol") and self._team_gate() and not on:
+                self._feat_dot(cv, x0 + s - u(1), cy - s / 2 + u(1))
+            x0 += s + u(6)
+        names = {"pomo": ("l_tom", "뽀모도로"), "dl": ("l_clock", "데드라인"),
+                 "sw": ("l_sw", "스톱워치")}
         kinds = ("pomo", "dl", "sw") if self._dl_gate() else ("pomo", "sw")
-        # 탭이 셋이면 칸을 좁게 — 아이콘도 한 단계 작게 (요청)
-        h, w = u(26), (u(84) if len(kinds) == 3 else u(62))
-        y0, y1 = cy - h / 2.0, cy + h / 2.0
-        self._rr_soft(cv, x0, y0, x0 + w, y1, h / 2.0, fill="#ffffff",
-                      outline=line, width=1)
-        half = w / float(len(kinds))
+        f = uf(10, 2)
+        h, wo = u(30), u(33)
+        wn = self._mw(names[tab][1], f) + u(38)
+        w = wn + wo * (len(kinds) - 1) + u(4)
+        self._rr_soft(cv, x0, cy - h / 2, x0 + w, cy + h / 2, u(10), fill=cd["track"])
         self._pomo_tab_hits = []
         run = {"pomo": self._pomo_running(), "sw": self._sw()["on"],
                "dl": self._dl()["on"] if self._dl_gate() else False}
-        for i, kind in enumerate(kinds):
-            hx0 = x0 + i * half
-            on = (kind == tab)
-            cx = hx0 + half / 2.0
+        x = x0 + u(2)
+        for kind in kinds:
+            icon, name = names[kind]
+            on = kind == tab
+            cw = wn if on else wo
             if on:
-                self._rr_soft(cv, hx0 + u(2.5), y0 + u(2.5), hx0 + half - u(2.5),
-                              y1 - u(2.5), (h - u(5)) / 2.0, fill=cd["fill"],
-                              outline="", width=0)
-            col = "#ffffff" if on else cd["sub"]
-            bg = cd["fill"] if on else "#ffffff"
-            ipx = int(u(14 if len(kinds) == 3 else 16))
-            if kind == "pomo":
-                pil9 = self._tab_tomato_pil(ipx, col, bg)
-            elif kind == "dl":
-                pil9 = self._dl_icon_pil(ipx, col, bg)
+                self._rr_soft(cv, x, cy - h / 2 + u(2), x + cw, cy + h / 2 - u(2), u(8),
+                              fill="#ffffff")
+                self._bd_ic(cv, icon, x + u(17), cy, u(16), cd["text"])
+                cv.create_text(x + u(29), cy, anchor="w", text=name, font=f,
+                               fill=cd["text"])
             else:
-                pil9 = self._sw_icon_pil(ipx, col, bg, 42, ticks=False)
-            self._sw_img_center(cv, pil9, ("tab", kind, ipx, col, bg), cx, cy)
+                self._bd_ic(cv, icon, x + cw / 2, cy, u(16), cd["sub"])
             fid9 = {"sw": "stopwatch", "dl": "deadline"}.get(kind)
             if not on and run[kind]:
-                self._safe("soft_btn", self._soft_dot, cv, hx0 + half - u(5),
-                           y0 + u(5), u(3.6), "#6fc4a6", outline="#ffffff",
-                           width=1.2)
+                self._soft_dot(cv, x + cw - u(7), cy - h / 2 + u(7), u(3.4), "#35b374",
+                               outline="#ffffff", width=1)
             elif fid9 and not on and self._feat_new(fid9):
-                self._feat_dot(cv, hx0 + half - u(5), y0 + u(5))
+                self._feat_dot(cv, x + cw - u(7), cy - h / 2 + u(7))
             if fid9 and self._feat_spot_on("pomo_" + kind):
-                self._feat_ring(cv, hx0, y0, hx0 + half, y1, h / 2.0)
-            self._pomo_tab_hits.append((hx0, y0 - u(4), hx0 + half, y1 + u(4),
+                self._feat_ring(cv, x, cy - h / 2, x + cw, cy + h / 2, u(9))
+            self._pomo_tab_hits.append((x, cy - h / 2 - u(3), x + cw, cy + h / 2 + u(3),
                                         kind))
+            x += cw
 
     def _pomo_menu_draw(self, cv, u, uf, line):
         """메뉴 단추(≡) 아래의 작은 메뉴 — 꾸미기 / 시간 조절 / 소리 조절."""
@@ -33571,23 +34746,25 @@ class Mascot:
         el = self._sw_elapsed(st, now)
         run = st["on"]
         keep = self._pomo_keep
-        cv.create_text(W / 2, u(26), text="스톱워치", font=uf(13, True),
-                       fill=cd["text"])
-        # 오른쪽 위 — 카드에 표시 (켜 두면 바탕화면 카드 위 줄에도)
-        br = u(13)
-        tx8 = W - u(24)
+        # 오른쪽 위 — 타이머 카드에도 보일까
+        s9, cyh = u(28), u(24)
         on9 = bool(st["card"])
-        self._safe("soft_btn", self._soft_dot, cv, tx8, u(26), br,
-                   cd["fill"] if on9 else "#ffffff", outline=line, width=1,
-                   shadow=True)
-        ipx = int(u(18))
-        c9, f9 = ("#ffffff", cd["fill"]) if on9 else (cd["sub"], "#ffffff")
-        self._sw_img_center(cv, self._sw_icon_pil(ipx, c9, f9, 40, ticks=False),
-                            ("cardbtn", ipx, c9, f9), tx8, u(26))
-        self._gtext(cv, tx8, u(47), text="카드에 표시", font=uf(6, True),
-                    fill=cd["sub"])
-        bx9 = (tx8 - br - u(3), u(26) - br - u(3), tx8 + br + u(3),
-               u(26) + br + u(3))
+        lab9, fl9 = "카드에 표시", uf(9, True)
+        w9 = self._mw(lab9, fl9) + u(32)
+        # 맥은 메뉴 단추가 탭 왼쪽에 있어 탭이 밀린다 — 자리가 모자라면 눈만 남긴다
+        # (이름은 커서를 올리면 이름표로 뜬다)
+        tabx9 = (u(16) + (u(34) if getattr(self, "_pomo_bar", None) is None else 0)
+                 + self._mw("스톱워치", uf(10, 2)) + u(38) + u(4)
+                 + u(33) * (2 if self._dl_gate() else 1))     # _pomo_tabs_draw 와 같은 셈
+        if W - pad - w9 < tabx9 + u(8):
+            lab9, w9 = "", s9
+        bx9 = (W - pad - w9, cyh - s9 / 2, W - pad, cyh + s9 / 2)
+        self._rr_soft(cv, *bx9, u(9), fill="#ffffff")
+        self._bd_ic(cv, "l_eye" if on9 else "l_eyeoff", bx9[0] + u(14), cyh, u(15),
+                    cd["deep"] if on9 else cd["sub"])
+        if lab9:
+            cv.create_text(bx9[0] + u(25), cyh, anchor="w", text=lab9, font=fl9,
+                           fill=cd["text"] if on9 else cd["sub"])
         self._pomo_hits.append(bx9 + (("sw", "card"),))
         self._pomo_tips.append(bx9 + ("카드에 표시 " + ("켜짐" if on9 else "꺼짐"),))
         # 뒤에서 도는 뽀모도로 — 눌러서 넘어가는 알약 (요청: 안 끊긴다)
@@ -33598,30 +34775,29 @@ class Mascot:
                 self.POMO_NAME.get(po["phase"], "집중"), left // 60, left % 60)
             f = uf(8, True)
             cw9 = self._mw(txt, f) + u(30)
-            x0c, y0c, y1c = W / 2 - cw9 / 2, u(40), u(57)
+            x0c, y0c, y1c = W / 2 - cw9 / 2, u(43), u(60)
             self._rr_soft(cv, x0c, y0c, x0c + cw9, y1c, u(8.5), fill="#e1f5ed",
                           outline="", width=0)
             tpx = int(u(12))
             self._sw_img_center(cv, self._tab_tomato_pil(tpx, "#6fc4a6", "#e1f5ed"),
                                 ("chiptom", tpx), x0c + u(11), (y0c + y1c) / 2)
             cv.create_text(x0c + u(20), (y0c + y1c) / 2, anchor="w", text=txt,
-                           font=f, fill="#4a9c80")
+                           font=f, fill="#1f7a4b")
             self._pomo_hits.append((x0c, y0c, x0c + cw9, y1c, ("sw", "chip")))
         # 큰 카드 + 다이얼
         cy0 = u(64)
         R = u(76)
         cy = cy0 + u(24) + R
         cy1 = cy + R + u(16)
-        self._rr_soft(cv, pad, cy0, W - pad, cy1, u(18), fill="#ffffff",
-                      outline=line, width=1)
+        self._rr_soft(cv, pad, cy0, W - pad, cy1, u(18), fill="#ffffff")
         step = int(el % 60.0) if el > 0 else 0
         fill9 = cd["fill"] if run else self._tint(cd["fill"], 0.35)
-        track9 = self._tint(cd["fill"], 0.82)
+        track9 = cd["track"]
         D = int(R * 2.6) + 2
         R9 = int(R)
         ph = self._sw_ph(("dial", D, R9, step, fill9, track9, el > 0),
                          lambda: self._sw_dial_pil(D, R9, step, fill9, track9,
-                                                   "#ebe0ee", tip=el > 0))
+                                                   cd["track"], tip=el > 0))
         if ph is not None:
             cv.create_image(W / 2, cy, image=ph)
             keep.append(ph)
@@ -33658,7 +34834,7 @@ class Mascot:
                                  font=ff, fill=cd["sub"])
         if run:
             lab, bg, ink = ("재는 중", self._tint(cd["fill"], 0.8),
-                            self._shade(cd["fill"], 0.25))
+                            cd["deep"])
         elif el > 0:
             lab, bg, ink = "멈춤", "#f2edf4", cd["sub"]
         else:
@@ -33698,34 +34874,21 @@ class Mascot:
         for i, (lab, act, en, main_b) in enumerate(rows):
             x0 = pad + i * (bw + u(8))
             x1 = x0 + bw
-            if main_b:
-                fl, ol, wd, ik = cd["fill"], "", 0, "#ffffff"
-            elif en:
-                fl, ol, wd, ik = "#ffffff", line, 1, cd["text"]
-            else:
-                fl, ol, wd, ik = "#f7f5f8", line, 1, "#c9c3ce"
-            self._rr_soft(cv, x0, by0, x1, by1, u(13), fill=fl, outline=ol,
-                          width=wd)
-            fb9 = uf(9, True)
-            for s9 in range(9, 5, -1):
-                fb9 = uf(s9, True)
-                if self._mw(lab, fb9) <= (x1 - x0) - u(10):
-                    break
-            cv.create_text((x0 + x1) / 2, (by0 + by1) / 2, text=lab, font=fb9,
-                           fill=ik)
+            self._pomo_btn(cv, x0, by0, x1, by1, lab, main=main_b, on=en, u=u, uf=uf,
+                           size=11)
             if en:
                 self._pomo_hits.append((x0, by0, x1, by1, ("sw", act)))
         # 구간 기록
         n = len(st["laps"])
         ly = by1 + u(22)
-        f_h = uf(9, True)
-        self._gtext(cv, W / 2, ly, text="구간 기록", font=f_h, fill=cd["sub"])
+        f_h = uf(11, 2)
+        self._gtext(cv, W / 2, ly, text="구간 기록", font=f_h, fill=cd["text"])
         if n:
             cxn = W / 2 + self._mw("구간 기록", f_h) / 2 + u(13)
             self._safe("soft_btn", self._soft_dot, cv, cxn, ly, u(8),
                        self._tint(cd["fill"], 0.8))
             cv.create_text(cxn, ly, text=str(n), font=uf(7, True),
-                           fill=self._shade(cd["fill"], 0.25))
+                           fill=cd["deep"])
         per = self.SW_PAGE
         pages = max(1, int(math.ceil(n / float(per))))
         self._sw_page = max(0, min(pages - 1, int(self._sw_page or 0)))
@@ -33741,12 +34904,11 @@ class Mascot:
         y0l = ly + u(14)
         k = min(n, per)
         y1l = y0l + (k * u(30) + u(8) if k else u(40))
-        self._rr_soft(cv, pad, y0l, W - pad, y1l, u(14), fill="#ffffff",
-                      outline=line, width=1)
+        self._rr_soft(cv, pad, y0l, W - pad, y1l, u(14), fill="#ffffff")
         if not n:
             self._gtext(cv, W / 2, (y0l + y1l) / 2,
                         text="재는 중에 '구간 기록'을 누르면 여기에 쌓여요",
-                        font=uf(8), fill=cd["sub"])
+                        font=uf(9, True), fill=cd["sub"])
         rows_all = self._sw_lap_rows(st)
         fast = slow = None
         if n >= 2:
@@ -33760,7 +34922,7 @@ class Mascot:
                        self._tint(cd["fill"], 0.82))
             cv.create_text(pad + u(18), ry, text=str(num),
                            font=uf(8 if num < 10 else 7, True),
-                           fill=self._shade(cd["fill"], 0.25))
+                           fill=cd["deep"])
             m9, f8 = self._sw_fmt(dur, tenths=True)
             fl9 = uf(10, True)
             lap = "+%s%s" % (m9, f8)
@@ -33768,10 +34930,10 @@ class Mascot:
                            fill=cd["text"])
             tag = None
             if num == fast:
-                tag = ("가장 빨라요", "#e1f5ed", "#4a9c80")
+                tag = ("가장 빨라요", "#e1f5ed", "#1f7a4b")
             elif num == slow:
                 tag = ("가장 길어요", self._tint(cd["fill"], 0.82),
-                       self._shade(cd["fill"], 0.25))
+                       cd["deep"])
             if tag:
                 ft = uf(7, True)
                 tx0 = pad + u(34) + self._mw(lap, fl9) + u(6)
@@ -33785,9 +34947,9 @@ class Mascot:
                            font=uf(9, True), fill=cd["sub"])
             if j < len(page_rows) - 1:
                 cv.create_line(pad + u(12), ry + u(15), W - pad - u(12),
-                               ry + u(15), fill="#f1e6ee", dash=(3, 3))
+                               ry + u(15), fill=cd["line"], width=1)
         self._gtext(cv, W / 2, y1l + u(16), text="창을 닫아도 둘 다 계속 돌아가요",
-                    font=uf(8), fill=cd["sub"])
+                    font=uf(9, True), fill=cd["sub"])
 
     def _pomo_redraw(self):
         got = getattr(self, "_pomo_draw", None)
@@ -34145,21 +35307,7 @@ class Mascot:
                 return self._sw_base_h()
             if self._pomo_tab() == "dl":
                 return self._dl_base_h()
-            ty1 = 186 + (100 if self.us.get("pomo_edit") else 20)
-            wk = 0
-            if self.cfg.get("pomo_stats", True):   # '이번 주' (기본 켜짐)
-                wk = 34
-                if self.us.get("pomo_week", True):
-                    wk += 72
-                    # 같이한 기록이 있는 주면 친구 줄 (요청)
-                    if self._safe_str(self._pomo_team_line,
-                                      getattr(self, "_pomo_wk_off", 0)):
-                        wk += self._tf_row_h()
-            # 같이 하는 사람들 — 줄 수만큼 (한 줄에 넷이 기본, 창을 옆으로
-            # 넓히면 한 줄에 더 들어가 줄이 준다 · 요청)
-            rows9 = int(getattr(self, "_tm_rows", 0) or 0)
-            tmh = (158 * rows9 + 28) if (self._tm and rows9) else 0
-            return ty1 + 16 + 40 + 30 + 44 + wk + tmh + 32
+            return self._pomo_base_h()
 
         W, H = u(BASE_W), u(base_h())
         win = tk.Toplevel(self.root)
@@ -34204,7 +35352,7 @@ class Mascot:
             bar.bind("<B1-Motion>", lambda e: self._chrome_drag(win, e))
             bar.bind("<ButtonRelease-1>", lambda _e: self._chrome_release(win))
             bar.bind("<Motion>", lambda e: self._chrome_motion(win, e))
-        line = self._tint(cd["fill"], 0.55)
+        line = cd["line"]
         pad = None                      # draw 안에서 배율에 맞춰 다시 잡는다
 
         def draw():
@@ -34290,7 +35438,7 @@ class Mascot:
                            cv, u, uf, W, pad, line,
                            lambda: self._safe("stk_pomo", self._stk_draw, cv,
                                               "pomo", W, H))
-                self._safe("pomo_tabs", self._pomo_tabs_draw, cv, u, uf, W,
+                self._safe("pomo_head", self._pomo_head_draw, cv, u, uf, W, pad,
                            line)
                 self._pomo_tips += self._pomo_tab_tips()
                 self._safe("pomo_menu", self._pomo_menu_draw, cv, u, uf, line)
@@ -34302,303 +35450,8 @@ class Mascot:
                 zst["sig_at"] = time.time()
                 return
             st = self._pomo()
-            left = self._pomo_left(st)
-            ph = st["phase"]
-            name = {"focus": "집중", "short": "짧은 휴식",
-                    "long": "긴 휴식"}.get(ph, "집중")
-            cv.create_text(W / 2, u(26), text="뽀모도로",
-                           font=uf(13, True), fill=cd["text"])
-            # 큰 카드 — 남은 시간
-            self._rr_soft(cv, pad, u(46), W - pad, u(176), u(18),
-                          fill="#ffffff", outline=line, width=1)
-            tone = cd["fill"] if ph == "focus" else "#2a9d8a"
-            self._rr_soft(cv, W / 2 - u(38), u(60), W / 2 + u(38), u(84),
-                          u(12), fill=self._tint(tone, 0.78), outline="",
-                          width=0)
-            # 알약 정중앙 — Tk 는 한글 글리프가 상자 위쪽에 몰려 그대로
-            # 두면 글자가 위로 떠 보인다 (피드백). 살짝 내린다.
-            cv.create_text(W / 2, u(72) - u(0.5), text=name,
-                           font=uf(10, True),
-                           fill=self._shade(tone, 0.25))
-            cv.create_text(W / 2, u(118), text="%d:%02d" % (int(left) // 60,
-                                                            int(left) % 60),
-                           font=uf(34, True), fill=cd["text"],
-                           tags=("dyn", "pomo_time"))
-            # 몇 번째인가 — 동그라미 넷
-            done = int(st["round"]) % self.POMO_ROUNDS
-            if st["round"] and done == 0:
-                done = self.POMO_ROUNDS
-            for i in range(self.POMO_ROUNDS):
-                cx = W / 2 + (i - (self.POMO_ROUNDS - 1) / 2.0) * u(20)
-                r = u(5)
-                self._oval(cv, cx - r, u(152) - r, cx + r, u(152) + r,
-                               fill=cd["fill"] if i < done else "#ffffff",
-                               outline=line, width=1)
-            # ── 시간 바꾸기 — 우상단 아이콘으로 여닫는다 (요청) ─────
-            # 누르는 자리는 아래 단추와 한 목록에 모은다. 목록을 여기서
-            # 비우고 단추 쪽에서는 비우지 않는다 (비우면 이 자리가 사라진다).
-            self._pomo_hits = []
-            edit9 = bool(self.us.get("pomo_edit"))
-            ty0 = u(186)
-            ty1 = ty0 + (u(100) if edit9 else 0)
-            rows = (("focus", "집중"), ("short", "짧은 휴식"),
-                    ("long", "긴 휴식"))
-            if not edit9:
-                # 접혀 있을 때는 지금 길이를 한 줄로만 알려 준다
-                self._gtext(cv, W / 2, ty0 + u(10),
-                               text="%d분 집중 · %d분 휴식 · 네 번째엔 %d분"
-                               % (self._pomo_mins("focus"),
-                                  self._pomo_mins("short"),
-                                  self._pomo_mins("long")),
-                               font=uf(8), fill=cd["sub"])
-                ty1 = ty0 + u(20)
-            if edit9:
-                self._rr_soft(cv, pad, ty0, W - pad, ty1, u(18),
-                              fill="#ffffff", outline=line, width=1)
-            rh = (ty1 - ty0) / len(rows)
-            for i, (ph9, lab9) in enumerate(rows if edit9 else ()):
-                ry = ty0 + rh * (i + 0.5)
-                cur = self._pomo_mins(ph9)
-                lo9, hi9 = self.POMO_RANGE[ph9]
-                stp = self.POMO_STEP[ph9]
-                cv.create_text(pad + u(14), ry, anchor="w", text=lab9,
-                               font=uf(9),
-                               fill=cd["text"] if ph9 == ph else cd["sub"])
-                # − 값 +  (맥에서 tk.Scale 은 못 쓴다 — 지뢰 4)
-                for sign, cx9 in ((-1, W - pad - u(78)), (1, W - pad - u(16))):
-                    hot = (cur > lo9) if sign < 0 else (cur < hi9)
-                    r9 = u(12)
-                    self._oval(cv, cx9 - r9, ry - r9, cx9 + r9, ry + r9,
-                               fill="#f2edf4" if hot else "#f7f5f8",
-                               outline=line, width=1)
-                    cv.create_line(cx9 - u(5), ry, cx9 + u(5), ry, width=2,
-                                   capstyle="round",
-                                   fill=cd["text"] if hot else cd["sub"])
-                    if sign > 0:
-                        cv.create_line(cx9, ry - u(5), cx9, ry + u(5),
-                                       width=2, capstyle="round",
-                                       fill=cd["text"] if hot else cd["sub"])
-                    if hot:
-                        self._pomo_hits.append(
-                            (cx9 - r9 - u(2), ry - r9 - u(2),
-                             cx9 + r9 + u(2), ry + r9 + u(2),
-                             ("len", ph9, sign * stp)))
-                cv.create_text(W - pad - u(47), ry, text="%d분" % cur,
-                               font=uf(10, True), fill=cd["text"])
-            # ('시간이 되면 알려 주고 같이 몸을 펴요' 안내 줄은 뺐다 — 요청)
-            # 스티커는 여기까지의 그림 위, **단추 아래** (단추를 가리면
-            # 누를 수가 없다 — 홈과 같은 규칙)
-            self._safe("stk_pomo", self._stk_draw, cv, "pomo", W, H)
-            # 단추 셋
-            by0 = ty1 + u(16)
-            by1 = by0 + u(40)
-            # 같이하기 — 진행 조작은 **부른 사람만** 한다 (요청).
-            # 참가자가 각자 만지면 시계가 어긋난다.
-            tm9 = self._tm
-            # 돌고 있는 동안에는 **방 시계를 멈추지 않는다** (요청).
-            # 대신 '잠깐 쉬기'로 나만 빠진다 — 화장실·물 마시기.
-            rest9 = ("돌아왔어요" if self._tm_rest else "잠깐 쉬기")
-            if tm9 and tm9.get("state") != "run" and self._team_host():
-                rows_b = [("다 같이 시작", "tmgo"), ("더 부르기", "tminv"),
-                          ("그만두기", "tmout")]
-            elif tm9 and tm9.get("state") != "run":
-                rows_b = [(("준비 취소" if self._tm_ready else "준비됐어요"),
-                           "tmready"), ("오늘은 여기까지", "tmout")]
-            elif tm9 and self._team_host() and not st["on"]:
-                # 사이클을 다 돌아 멈췄다 — 방장이 이어서 돌린다 (제보:
-                # 말풍선의 '다시 시작'이 사라지면 이어갈 길이 없었다)
-                rows_b = [("다시 시작", "tmagain"), ("더 부르기", "tminv"),
-                          ("오늘은 여기까지", "tmout")]
-            elif tm9 and self._team_host():
-                rows_b = [(rest9, "tmrest"), ("건너뛰기", "skip"),
-                          ("오늘은 여기까지", "tmout")]
-            elif tm9 and not st["on"]:
-                rows_b = [("잠시 멈춤", "none"), ("오늘은 여기까지", "tmout")]
-            elif tm9:
-                rows_b = [(rest9, "tmrest"), ("오늘은 여기까지", "tmout")]
-            else:
-                rows_b = [(("멈춤" if st["on"] else "시작"), "toggle"),
-                          ("건너뛰기", "skip"), ("처음으로", "reset")]
-            bw = (W - pad * 2 - u(8) * (len(rows_b) - 1)) / float(len(rows_b))
-            for i, (lab, act) in enumerate(rows_b):
-                x0 = pad + i * (bw + u(8))
-                x1 = x0 + bw
-                main = act in ("toggle", "tmgo") or (
-                    act == "tmrest" and self._tm_rest)
-                self._rr_soft(cv, x0, by0, x1, by1, u(13),
-                              fill=cd["fill"] if main else "#ffffff",
-                              outline="" if main else line,
-                              width=0 if main else 1)
-                # 글자가 단추 밖으로 삐져나오지 않게 칸에 맞춰 줄인다
-                # (제보 — '오늘은 여기까지'가 넘쳤다). 창을 줄이면 글자도
-                # 같이 작아진다. 보조 단추도 굵게 (요청).
-                fb9 = uf(9, True)
-                for s9 in range(9, 5, -1):
-                    fb9 = uf(s9, True)
-                    if self._mw(lab, fb9) <= (x1 - x0) - u(10):
-                        break
-                cv.create_text((x0 + x1) / 2, (by0 + by1) / 2, text=lab,
-                               font=fb9,
-                               fill="#ffffff" if main else cd["text"])
-                if act != "none":
-                    self._pomo_hits.append((x0, by0, x1, by1, act))
-            # 오늘 끝낸 세트 — 하루는 새벽 6시로 나뉜다
-            sets = self._pomo_sets()
-            sy0 = by1 + u(30)          # 위에 '오늘' 라벨이 들어간다
-            sy1 = sy0 + u(44)
-            runs = self._pomo_runs()
-            # 배지 셋만 — 감싸는 바깥 카드는 직선 변이 배지 사이로
-            # 삐져나와 '이어진 줄'로 보였다 (피드백). 글자는 굵고 크게,
-            # 안쪽 여백은 어느 배율에서도 같은 눈금으로 잰다.
-            self._gtext(cv, W / 2, sy0 - u(11), text="오늘",
-                           font=uf(9, True), fill=cd["sub"])
-            rows8 = [("◔", "집중", runs, "#ffe9ef", "#b3556e"),
-                     ("✔", "세트", sets, "#eaf6df", "#5f8352")]
-            if self._pomo_hard_gate():
-                rows8.append(("", "하드", self._pomo_hruns(),
-                              "#fff0e2", "#c96f2a"))
-            n8 = len(rows8)
-            gap8 = u(8)
-            bw8 = (W - pad * 2 - gap8 * (n8 - 1)) / float(n8)
-            ip8 = u(9)                     # 배지 안쪽 좌우 여백 (동일)
-            fl8 = uf(9, True)              # 라벨 — 굵고 한 단계 크게
-            fn8 = uf(15, True)             # 숫자
-            for i8, (ic8, lab8, val8, bg8, ink8) in enumerate(rows8):
-                x8 = pad + i8 * (bw8 + gap8)
-                on8 = val8 > 0
-                self._rr_soft(cv, x8, sy0, x8 + bw8, sy1, u(14),
-                              fill="#ffffff" if on8 else "#faf8fb",
-                              outline=line, width=1)
-                r8 = min(u(11), (sy1 - sy0) / 2 - u(6))
-                cy8 = (sy0 + sy1) / 2
-                cx8 = x8 + ip8 + r8
-                self._oval(cv, cx8 - r8, cy8 - r8, cx8 + r8, cy8 + r8,
-                           fill=bg8 if on8 else "#f1eef3", outline="")
-                if lab8 == "하드":       # 불꽃은 그림으로 (BMP 밖 금지)
-                    self._flame_icon(cv, cx8, cy8, r8 * 1.5, lit=on8)
-                elif lab8 == "집중":     # 시계도 그림으로 — 글자는 쏠렸다 (제보)
-                    self._safe("pie_icon", self._pie_icon, cv, cx8, cy8,
-                               r8 * 0.58, ink8 if on8 else "#c9c3ce")
-                else:
-                    cv.create_text(cx8, cy8 + u(1), text=ic8,
-                                   font=uf(9, True),
-                                   fill=ink8 if on8 else "#c9c3ce")
-                # 라벨은 오른쪽 여백에 딱 붙이고, 숫자는 아이콘과 라벨
-                # 사이의 정중앙 — 배율이 줄어도 서로 안 겹친다
-                lw8 = self._mw(lab8, fl8)
-                lx8 = x8 + bw8 - ip8
-                nx8 = (cx8 + r8 + (lx8 - lw8)) / 2
-                cv.create_text(nx8, cy8 - u(1), text="%d" % val8,
-                               font=fn8,
-                               fill=cd["text"] if on8 else "#c9c3ce")
-                cv.create_text(lx8, cy8 - u(1), anchor="e", text=lab8,
-                               font=fl8,
-                               fill=cd["sub"] if on8 else "#c9c3ce")
-            # ── 이번 주 — 요일별 집중 미니 그래프 (요청, 게이트) ────
-            wy1 = sy1
-            if self.cfg.get("pomo_stats", True):
-                open9 = bool(self.us.get("pomo_week", True))
-                off9 = max(0, int(getattr(self, "_pomo_wk_off", 0) or 0))
-                hy = sy1 + u(22)
-                # 제목은 '오늘'과 같은 **가로 정중앙** — 토글 화살표는
-                # 기준에 안 넣고 글자 바로 옆에 붙인다 (피드백)
-                ttl9 = ("이번 주" if off9 == 0 else
-                        ("지난주" if off9 == 1 else "%d주 전" % off9))
-                f_h9 = uf(9, True)
-                self._gtext(cv, W / 2, hy, text=ttl9, font=f_h9,
-                            fill=cd["sub"])
-                tw9 = self._mw(ttl9, f_h9)
-                cv.create_text(W / 2 + tw9 / 2 + u(9), hy,   # 기호는 PIL 글꼴에 없다
-                               text="▴" if open9 else "▾",
-                               font=f_h9, fill=cd["sub"])
-                self._pomo_hits.append((W / 2 - tw9 / 2 - u(8),
-                                        hy - u(10),
-                                        W / 2 + tw9 / 2 + u(17),
-                                        hy + u(10), ("week",)))
-                if open9:
-                    # ‹ › — 지난주 넘기기 (요청). 끝에 닿으면 회색
-                    for tx9, ch9, on9, d9 in (
-                            (pad + u(8), "‹", off9 < 8, 1),
-                            (W - pad - u(8), "›", off9 > 0, -1)):
-                        cv.create_text(tx9, hy, text=ch9, font=uf(12, True),
-                                       fill=cd["text"] if on9
-                                       else "#d8d2dc")
-                        if on9:
-                            self._pomo_hits.append(
-                                (tx9 - u(10), hy - u(11), tx9 + u(10),
-                                 hy + u(11), ("wkoff", d9)))
-                wy1 = hy + u(12)
-                if open9:
-                    gy0 = wy1
-                    gy1 = gy0 + u(72)
-                    self._rr_soft(cv, pad, gy0, W - pad, gy1, u(13),
-                                  fill="#ffffff", outline=line, width=1)
-                    wk9 = self._safe_str(self._pomo_week, off9) or []
-                    tdays = self._safe_str(self._pomo_team_days, off9) or set()
-                    if wk9:
-                        gw = (W - pad * 2 - u(20)) / float(len(wk9))
-                        mx9 = max([n for _w, n, _t in wk9] + [1])
-                        base_y = gy1 - u(16)
-                        # 같이한 날은 막대 위에 토마토가 앉으므로 그만큼 더
-                        # 여유를 둔다 — 별이 칸을 뚫지 않게 (피드백)
-                        top_y = gy0 + (u(36) if tdays else u(22))
-                        if not any(n7 for _w, n7, _t in wk9):
-                            # 빈 상자만 있으면 고장처럼 보인다 — 플레이리스트의
-                            # '아직 곡이 없어요'와 같은 톤으로 한 줄
-                            self._gtext(cv, W / 2, (top_y + base_y) / 2 - u(2),
-                                        text=("아직 집중 기록이 없어요"
-                                              if off9 == 0 else
-                                              "이 주에는 기록이 없어요"),
-                                        font=uf(8), fill=cd["sub"])
-                        for i7, (wd7, n7, is_t) in enumerate(wk9):
-                            cx7 = pad + u(10) + gw * (i7 + 0.5)
-                            if n7 > 0:
-                                bh7 = (u(6) + (base_y - top_y - u(6))
-                                       * (n7 / float(mx9)))
-                                bw7 = min(gw * 0.52, u(14))
-                                self._rr_soft(
-                                    cv, cx7 - bw7 / 2, base_y - bh7,
-                                    cx7 + bw7 / 2, base_y, bw7 / 2,
-                                    fill=cd["fill"] if is_t
-                                    else self._tint(cd["fill"], 0.55),
-                                    outline="", width=0)
-                                ty7 = base_y - bh7
-                                if i7 in tdays:
-                                    # 같이한 날 — 막대 꼭대기 한가운데 토마토
-                                    tim7 = self._safe_str(self._tomgauge_pic,
-                                                          u(16), 1.0)
-                                    if tim7:
-                                        cv.create_image(cx7, ty7 - u(3),
-                                                        image=tim7)
-                                        self._pomo_keep.append(tim7)
-                                    ty7 -= u(13)
-                                cv.create_text(
-                                    cx7, ty7 - u(7),
-                                    text="%d" % n7,
-                                    font=uf(8, True),
-                                    fill=self._shade(cd["fill"], 0.2))
-                                if n7 == mx9:     # 이 주의 최고엔 별
-                                    cv.create_text(
-                                        cx7, max(gy0 + u(7), ty7 - u(16)),
-                                        text="★", font=uf(6),
-                                        fill="#e8b64c")
-                            else:                 # 안 한 날은 작은 씨앗
-                                self._oval(cv, cx7 - u(2.2),
-                                           base_y - u(2.2),
-                                           cx7 + u(2.2), base_y + u(2.2),
-                                           fill="#e8e2ec", outline="")
-                            self._gtext(cv, cx7, gy1 - u(8), text=wd7,
-                                        font=uf(8, True if is_t
-                                                else False),
-                                        fill=cd["fill"] if is_t
-                                        else cd["sub"])
-                    wy1 = gy1
-                    self._tf_boxes = []
-                    if self._safe_str(self._pomo_team_line, off9):
-                        # 같이한 친구들 — 얼굴 / 토마토 ×N / 이름 (요청)
-                        wy1 = self._safe_num(
-                            self._team_week_row, cv, u, uf, W, pad, line,
-                            gy1, off9) or gy1
+            self._pomo_tips9 = []
+            wy1 = self._pomo_main_draw(cv, u, uf, W, pad, H)
             # ── 같이 하는 사람들 (요청) ─────────────────────────────
             if self._tm:
                 wy1 = self._safe_num(
@@ -34632,7 +35485,7 @@ class Mascot:
             else:
                 foot9 = "창을 닫아도 계속 돌아가요"
             self._gtext(cv, W / 2, wy1 + u(16), text=foot9,
-                           font=uf(8), fill=cd["sub"])
+                           font=uf(9, True), fill=cd["sub"])
             # 잘린 각오 위에 커서가 있으면 통째로 보여 준다 (요청).
             # **맨 나중에** 그려야 옆 칸에 안 가린다.
             if self._tm:
@@ -34643,67 +35496,13 @@ class Mascot:
             if self._tm and time.time() - self._tm_fx < 3.2:
                 self._safe("team_fx", self._team_fx_draw, cv, u, W, H,
                            time.time() - self._tm_fx)
-            # 왼쪽 위는 뽀모도로 ↔ 스톱워치 탭 (요청). 꾸미기·시간·소리 메뉴는
-            # 위 띠 왼쪽 끝의 메뉴 단추(≡)로 옮겼다 — 아이콘 셋이 붙어 못생겼다.
-            # 시간 조절은 **오른쪽 위**.
-            br = u(13)
-            self._safe("pomo_tabs", self._pomo_tabs_draw, cv, u, uf, W, line)
-            tx8 = W - u(24)
-            self._safe("soft_btn", self._soft_dot, cv, tx8, u(26), br,
-                       cd["fill"] if edit9 else "#ffffff",
-                       outline=line, width=1, shadow=True)
-            # 시계 모양 — BMP 안 글자만 쓴다 (맥 Tk 는 BMP 밖에서 죽는다)
-            cv.create_text(tx8, u(26), text="\u23f1", font=uf(10, True),
-                           fill="#ffffff" if edit9 else cd["sub"])
-            self._pomo_time_btn = (tx8 - br - u(3), u(26) - br - u(3),
-                                   tx8 + br + u(3), u(26) + br + u(3))
-            # \uac19\uc774\ud558\uae30\uac00 \uc5f4\ub9b0 \uce90\ub9ad\ud130\ub294 \uc624\ub978\ucabd\uc744 **\ucd08\ub300**\ub85c \ubc14\uafbc\ub2e4 (\uc694\uccad).
-            # \uc2dc\uac04 \uc870\uc808\uc740 \uc67c\ucabd \u273f \uc548\uc73c\ub85c \ub4e4\uc5b4\uac04\ub2e4 (_pomo_menu).
-            self._pomo_inv_btn = None
-            if self._team_gate():
-                cv.create_rectangle(tx8 - br - u(4), u(26) - br - u(4),
-                                    tx8 + br + u(4), u(26) + br + u(4),
-                                    fill=cd["panel"], outline="")
-                on_inv = bool(self._tm)
-                self._safe("soft_btn", self._soft_dot, cv, tx8, u(26), br,
-                           cd["fill"] if on_inv else "#ffffff",
-                           outline=line, width=1, shadow=True)
-                self._safe("inv_icon", self._invite_icon, cv, tx8, u(26),
-                           br * 0.78, on_inv)
-                n_tm = len(self._team_people())
-                if n_tm > 1:
-                    self._safe("soft_btn", self._soft_dot, cv,
-                               tx8 + u(11), u(15), u(7), "#e8688c",
-                               outline="", width=0)
-                    cv.create_text(tx8 + u(11), u(15), text="%d" % n_tm,
-                                   font=uf(7, True), fill="#ffffff")
-                self._pomo_inv_btn = (tx8 - br - u(3), u(26) - br - u(3),
-                                      tx8 + br + u(3), u(26) + br + u(3))
-                self._pomo_time_btn = None
-            # 이름표 — 시간 조절·초대·탭 (메뉴 단추는 위 띠에 있다)
-            self._pomo_tips = [b for b in (
-                (self._pomo_stk_btn + ("스티커 · 시간 · 소리",))
-                if getattr(self, "_pomo_stk_btn", None) else None,
-                (self._pomo_time_btn + ("시간 조절",))
-                if getattr(self, "_pomo_time_btn", None) else None,
-                (self._pomo_inv_btn + ("같이하기",))
-                if getattr(self, "_pomo_inv_btn", None) else None) if b]
-            self._pomo_tips += self._pomo_tab_tips()
+            # 맨 윗줄 — 탭과 같이하기. 꾸미기·시간·소리 조절은 위 띠 왼쪽 끝의
+            # 메뉴 단추(≡)에 있다.
+            self._safe("pomo_head", self._pomo_head_draw, cv, u, uf, W, pad, line)
+            if self._pomo_hard_btn:
+                self._pomo_tips9.append(self._pomo_hard_btn + ("하드 모드",))
+            self._pomo_tips = self._pomo_tips9 + self._pomo_tab_tips()
             self._safe("pomo_menu", self._pomo_menu_draw, cv, u, uf, line)
-            # 하드모드 켜고 끄기 — 시간 조절 아이콘 **바로 왼쪽**에 같은
-            # 크기로 (요청 — 1~2px 여유만 두고 붙인다)
-            self._pomo_hard_btn = None
-            if self._pomo_hard_gate():
-                hx8 = tx8 - br * 2 - u(2)
-                hard_on = bool(st.get("hard"))
-                self._safe("soft_btn", self._soft_dot, cv, hx8, u(26), br,
-                           "#ffe3c4" if hard_on else "#ffffff",
-                           outline="#e8a34c" if hard_on else line,
-                           width=1, shadow=True)
-                self._flame_icon(cv, hx8, u(26), u(18), lit=hard_on)
-                self._pomo_hard_btn = (hx8 - br - u(3), u(26) - br - u(3),
-                                       hx8 + br + u(3), u(26) + br + u(3))
-                self._pomo_tips.append(self._pomo_hard_btn + ("하드 모드",))
             # 다 그렸다 — 창 정중앙으로 통째로 옮긴다 (요청)
             if self._pomo_ox > 0.5:
                 cv.move("all", self._pomo_ox, 0)
@@ -34941,8 +35740,10 @@ class Mascot:
                     draw()
                 elif sig9[0] != old9[0]:
                     try:
-                        cv.itemconfigure("pomo_time", text=sig9[0])
-                        zst["sig"] = sig9
+                        if self._pomo_time_put(cv, sig9[0]):
+                            zst["sig"] = sig9
+                        else:
+                            draw()
                     except Exception:
                         draw()
             # 폭죽·색종이가 터지는 3초만 빠르게 (제보: 0.5초에 한 장이라
@@ -35034,6 +35835,7 @@ class Mascot:
 
         def after_up9():
             zst["rz_job"] = None
+            zst["save"] = 0.0         # 방금 저장했어도 놓은 크기는 바로 남긴다
             draw()
 
         def on_up9(_e):
@@ -35199,10 +36001,10 @@ class Mascot:
     PL_PUSH_GAP = 20.0           # 청에 응하고 다음 청까지 (cdq 와 같다)
     PL_BURST = 20.0              # 목록을 신호에 계속 싣는 시간 (cd 와 같다)
     VID_GAP = 12                 # 영상 칸과 목록 사이 여백
-    VID_BAR = 18                 # 영상 아래 재생 위치 바 (요청)
+    VID_BAR = 0                  # 위치 바는 아래 재생 판으로 갔다 (영상 칸 몫은 0)
     VID_R = 14                   # 영상 칸 모서리 (창에 직접 오려 붙인다)
     BGM_W = 380                  # 창 폭 (100% 기준)
-    BGM_PLROW = 46               # 곡 한 줄 높이
+    BGM_PLROW = 44               # 곡 한 줄 높이
     BGM_AMBROW = 58              # 환경음 한 줄 높이
     BGM_VIS = 5                  # 곡 목록에 한 번에 보이는 줄 수
     BGM_AVIS = 7                 # 환경음은 아래에 조작줄이 없어 더 보인다
@@ -35530,7 +36332,7 @@ class Mascot:
             cv.create_text((tx0 + W - u(30)) / 2, ty0 + u(13),
                            text="대표예요" if on9 else "대표로",
                            font=uf(8, True),
-                           fill="#ffffff" if on9 else cd["text"])
+                           fill=cd["on"] if on9 else cd["text"])
             st["hits"].append((tx0, ty0, W - u(30), ty0 + u(26), "share"))
             # 저장 · 닫기
             by = H - u(56)
@@ -36681,10 +37483,14 @@ class Mascot:
             win.maxsize(int(u(self.BGM_MAXW)), int(u(self.BGM_MAXH)))
         if bare:
             win.overrideredirect(True)
-            try:
-                win.attributes("-transparentcolor", key)
-            except Exception:
+            if self._glass:
+                try:
+                    win.attributes("-transparentcolor", key)
+                except Exception:
+                    key = cd["panel"]
+            else:                        # 모서리는 다른 창처럼 윈도우가 둥글린다
                 key = cd["panel"]
+                win.after(30, lambda: self._safe("bgm_round", self._chrome_round, win))
         else:
             key = cd["panel"]
         win.configure(bg=key)
@@ -36692,8 +37498,19 @@ class Mascot:
                        highlightthickness=0, bd=0)
         cv.pack()
         ent = tk.Entry(cv, bd=0, relief="flat", bg="#ffffff", fg=cd["text"],
-                       font=self._uf(10), highlightthickness=0,
-                       insertbackground=cd["fill"])
+                       font=self._uf(9, True), highlightthickness=0,
+                       insertbackground=cd["deep"])
+        hint = tk.Label(cv, bd=0, bg="#ffffff", fg=cd["sub"], cursor="xterm",
+                        font=self._uf(9, True), text="유튜브 주소 붙여 넣기")
+        hint.bind("<Button-1>", lambda _e: ent.focus_set())
+
+        def hint_sync(_e=None):
+            """빈 칸이면 안내 글을 보인다 (글자가 하나라도 있으면 감춘다)."""
+            try:
+                cv.itemconfigure("hint", state="hidden" if ent.get() else "normal")
+            except Exception:
+                pass
+        ent.bind("<KeyRelease>", hint_sync, add="+")
         st = {"hits": [], "off": {"pl": 0.0, "amb": 0.0, "fr": 0.0},
               "drag": None,
               "bar": False, "move": None, "vol": False, "rz": None,
@@ -36705,6 +37522,15 @@ class Mascot:
               "frjob": None, "frsig": None}
         self._bgm_st = st
 
+        # 아래 재생 판의 빛깔 — 늘 어두운 판에 밝은 글자
+        if self._dark:
+            DECK9, INK9, DIM9, RAIL9 = (_dk_keep("#38383e"), _DARK_WHITE,
+                                        _dk_keep("#b9b9bd"), _dk_keep("#57575e"))
+        else:
+            DECK9, INK9 = cd["text"], "#ffffff"
+            DIM9, RAIL9 = (self._mix(DECK9, "#ffffff", .68),
+                           self._mix(DECK9, "#ffffff", .22))
+
         # ── 자리 계산 ────────────────────────────────────────────────
         def geo():
             """탭마다 쓰는 세로 자리 (px).
@@ -36712,12 +37538,12 @@ class Mascot:
             **줄 수는 창 높이에서 계산한다** — 창을 늘리면 더 보인다 (요청).
             아래 조작줄은 창 아래끝에 붙으므로 그 몫을 먼저 빼 둔다.
             """
-            g = {"tabs": u(58), "body": u(98)}
+            g = {"tabs": u(13), "body": u(56)}
             if self._bgm_tab == "pl":
-                g["ent"] = u(98)
-                g["preset"] = u(146)      # 프리셋 단추 줄 (요청)
+                g["ent"] = u(56)
+                g["preset"] = u(98)      # 프리셋 단추 줄 (요청)
                 # 영상 칸 (열었을 때) — 그만큼 목록이 아래로 내려간다
-                g["vid"] = u(188)
+                g["vid"] = u(138)
                 vh9 = self._vid_h(W) if self._vid_on() else 0
                 if vh9:
                     # **창이 낮으면 칸을 줄인다.** 맥 영상은 잘라 줄 부모
@@ -36728,28 +37554,28 @@ class Mascot:
                     # 목록 한 줄과 여백까지 남긴다 — 안 남기면 vis 가
                     # 1 로 바닥을 쳐서 그 한 줄이 가름선을 넘어 조작줄
                     # 위에 그려진다 (적대 검토가 계산으로 잡았다).
-                    room9 = int(H - u(196) - u(22) - g["vid"]
+                    room9 = int(H - u(198) - u(22) - g["vid"]
                                 - u(self.VID_GAP) - u(self.VID_BAR)
                                 - u(self.BGM_PLROW))
                     vh9 = 0 if room9 < u(80) else min(int(vh9), room9)
                 g["vidh"] = vh9
-                g["list"] = u(188) + (g["vidh"] + u(self.VID_GAP)
+                g["list"] = u(142) + (g["vidh"] + u(self.VID_GAP)
                                       + u(self.VID_BAR) if g["vidh"] else 0)
                 # 친구 화면 — 머리말 아래부터 가름선 위까지.
                 # 설명 줄을 뺐다 (요청) — 머리말이 그만큼 짧다.
                 # 영상 칸은 내 목록 화면과 **같은 높이**(g["vidh"])를 쓰고
                 # 자리만 위로 올라간다. 상한을 화면마다 따로 재면 화면을
                 # 오갈 때 칸 크기가 튀고 자리 표가 둘로 갈린다 (지뢰 55).
-                g["frvid"] = u(98) + u(36)
+                g["frvid"] = u(56) + u(36)
                 g["fr"] = g["frvid"] + (g["vidh"] + u(self.VID_GAP)
                                         + u(self.VID_BAR) if g["vidh"] else 0)
-                g["frlist"] = max(u(40), H - u(196) - u(22) - g["fr"])
+                g["frlist"] = max(u(40), H - u(198) - u(22) - g["fr"])
                 g["rowh"] = u(self.BGM_PLROW)
-                g["sep"] = H - u(196)     # 재생 조작·방식·볼륨·계정 몫
+                g["sep"] = H - u(198)     # 재생 조작·방식·볼륨·계정 몫
             else:
-                g["list"] = u(118)
+                g["list"] = u(80)
                 g["rowh"] = u(self.BGM_AMBROW)
-                g["sep"] = H - u(50)      # 아래 요약 한 줄 몫
+                g["sep"] = H - u(52)      # 아래 요약 한 줄 몫
             avail = g["sep"] - u(22) - g["list"]
             g["vis"] = max(1, int(avail // g["rowh"]))
             g["listh"] = g["rowh"] * g["vis"]
@@ -36838,72 +37664,12 @@ class Mascot:
             st["hits"] = []
             st["seek"] = None            # 영상 칸이 그려지면 다시 적는다
             g = geo()
-            line = self._tint(cd["fill"], 0.55)
+            line = cd["line"]
             # 바탕 카드 — 색상키와 섞어 모서리를 매끈하게 (지뢰 124).
             # **끄는 동안에는 안 굽는다** — 한 장이 창 전체라 매 픽셀마다
             # 4배로 그려 줄이면 끌기가 뚝뚝 끊긴다 (놓으면 다시 매끈해진다).
-            card = None
-            if not st.get("rz") and not self._glass:
-                card = self._soft_shape(W - 2, H - 2, u(14), cd["panel"],
-                                        self._tint(cd["border"], 0.35), lw=2)
-            if card is not None:
-                cv.create_image(0, 0, image=card, anchor="nw")
-                self._bgm_card = card
-            elif not self._glass:
+            if not self._glass:
                 cv.create_rectangle(0, 0, W, H, fill=cd["panel"], outline="")
-            # ── 제목 줄 (잡고 끌면 창이 움직인다)
-            # 제목은 아이콘과 **세로 가운데를 맞춘다** (요청 — 안내 글을
-            # 빼면서 위로 치우쳐 보였다)
-            self._soft_dot(cv, u(30), u(30), u(13), cd["fill"])
-            self._gl_note(cv, u(30), u(30), u(16), "#ffffff")
-            cv.create_text(u(50), u(30), anchor="w", text="플레이리스트",
-                           font=self._uf(13, True), fill=cd["text"])
-            hit(0, 0, W - u(70), u(52), "move")
-            # 최소화 · 닫기
-            for dx, act in ((u(54), "min"), (u(26), "close")):
-                bx = W - dx
-                self._soft_dot(cv, bx, u(28), u(10), cd["track"])
-                if act == "min":
-                    cv.create_line(bx - u(4), u(29), bx + u(4), u(29),
-                                   fill=cd["sub"], width=2, capstyle="round")
-                else:
-                    for s9 in (1, -1):
-                        cv.create_line(bx - u(3), u(28) - u(3) * s9,
-                                       bx + u(3), u(28) + u(3) * s9,
-                                       fill=cd["sub"], width=2,
-                                       capstyle="round")
-                hit(bx - u(11), u(17), bx + u(11), u(39), act)
-            if self._pl_friends_ok():
-                # 친구들의 플레이리스트 — 최소화 왼쪽 (요청)
-                fx9 = W - u(82)
-                fon9 = (st.get("view") == "friends")
-                self._soft_dot(cv, fx9, u(28), u(10),
-                               cd["fill"] if fon9 else cd["track"])
-                self._gl_person(cv, fx9, u(28), u(8),
-                                "#ffffff" if fon9 else cd["text"])
-                hit(fx9 - u(11), u(17), fx9 + u(11), u(39), "friends")
-                if self._feat_new("pl_friends"):            # 새로움 점
-                    self._feat_dot(cv, fx9 + u(8), u(20))
-                if self._feat_spot_on("bgm_friends"):       # '보여 줘' 테두리
-                    self._feat_ring(cv, fx9 - u(11), u(17), fx9 + u(11),
-                                    u(39), u(11))
-                    self._feat_spot_clear_later(win)
-            # ── 탭 둘
-            ty = g["tabs"]
-            self._rr_soft(cv, u(18), ty, W - u(18), ty + u(30), u(15),
-                          fill=cd["track"], outline="", width=0)
-            tw = (W - u(36) - u(6)) / 2.0
-            for i9, (name, lab) in enumerate((("pl", "플레이리스트"),
-                                              ("amb", "환경음"))):
-                x0 = u(21) + i9 * (tw + u(6))
-                on = (self._bgm_tab == name)
-                if on:
-                    self._rr_soft(cv, x0, ty + u(3), x0 + tw, ty + u(27),
-                                  u(12), fill="#ffffff", outline="", width=0)
-                cv.create_text(x0 + tw / 2.0, ty + u(15), text=lab,
-                               font=self._uf(9, True),
-                               fill=cd["text"] if on else cd["sub"])
-                hit(x0, ty, x0 + tw, ty + u(30), "tab", name)
             if self._bgm_tab == "pl":
                 if st.get("view") == "friends" and self._pl_friends_ok():
                     draw_friends(g, line)
@@ -36911,13 +37677,66 @@ class Mascot:
                     draw_pl(g, line)
             else:
                 draw_amb(g, line)
+            # 맨 윗줄은 **본문 뒤에** 그린다 — 굴려 올라간 줄과 그 덮개가 탭과 단추를
+            # 가리지 않게. 누르는 자리도 나중에 적은 쪽이 이긴다.
+            on_top9(lambda: top_draw(tabs9=g["tabs"]))
             # 영상 창은 캔버스가 아니라 **진짜 자식 창**이라, 그린 뒤에
             # 자리를 맞춰 준다 (탭이 바뀌면 여기서 떼어 낸다).
             self._safe("vid_sync", self._vid_sync, win, st)
 
+        def on_top9(fn):
+            """fn 이 그린 것에 'head9' 를 달아 둔다 — 제목 띠를 갈아 끼울 때 덮개와
+            함께 위로 올린다 (mq_draw)."""
+            old9 = set(cv.find_all())
+            fn()
+            for it9 in cv.find_all():
+                if it9 not in old9:
+                    cv.addtag_withtag("head9", it9)
+
+        def top_draw(tabs9):
+            # ── 맨 윗줄 — 왼쪽 탭, 오른쪽 친구·최소화·닫기 (빈 데를 끌면 창이 움직인다)
+            hit(0, 0, W, u(50), "move")
+            ty = tabs9
+            by9 = ty + u(16)
+            for dx, act, ic9 in ((u(52), "min", "l_minus"), (u(26), "close", "l_x")):
+                self._bd_ic(cv, ic9, W - dx, by9, u(17),
+                            self._glass_ink(cd["sub"], cv) if self._glass else cd["sub"])
+                hit(W - dx - u(12), by9 - u(12), W - dx + u(12), by9 + u(12), act)
+            rx9 = W - u(68)
+            if self._pl_friends_ok():
+                # 친구들의 플레이리스트 — 최소화 왼쪽 (요청)
+                fx9 = W - u(84)
+                rx9 = W - u(102)
+                fon9 = (st.get("view") == "friends" and self._bgm_tab == "pl")
+                self._rr_soft(cv, fx9 - u(14), by9 - u(14), fx9 + u(14), by9 + u(14),
+                              u(9), fill=cd["fill"] if fon9 else "#ffffff")
+                self._gl_person(cv, fx9, by9, u(8), cd["on"] if fon9 else cd["text"])
+                hit(fx9 - u(14), by9 - u(14), fx9 + u(14), by9 + u(14), "friends")
+                if self._feat_new("pl_friends"):            # 새로움 점
+                    self._feat_dot(cv, fx9 + u(12), by9 - u(12))
+                if self._feat_spot_on("bgm_friends"):       # '보여 줘' 테두리
+                    self._feat_ring(cv, fx9 - u(14), by9 - u(14), fx9 + u(14),
+                                    by9 + u(14), u(9))
+                    self._feat_spot_clear_later(win)
+            # ── 탭 둘
+            tx1 = min(rx9 - u(6), u(18) + u(214))
+            self._rr_soft(cv, u(18), ty, tx1, ty + u(32), u(10), fill=cd["track"])
+            tw = (tx1 - u(18) - u(4)) / 2.0
+            for i9, (name, lab) in enumerate((("pl", "플레이리스트"),
+                                              ("amb", "환경음"))):
+                x0 = u(20) + i9 * tw
+                on = (self._bgm_tab == name)
+                if on:
+                    self._rr_soft(cv, x0, ty + u(2), x0 + tw, ty + u(30), u(8),
+                                  fill="#ffffff")
+                cv.create_text(x0 + tw / 2.0, ty + u(16), text=lab,
+                               font=self._uf(9, 2 if on else 1),
+                               fill=cd["text"] if on else cd["sub"])
+                hit(x0, ty, x0 + tw, ty + u(32), "tab", name)
+
         def clip(g):
             """목록 밖으로 넘친 줄을 판 색으로 덮는다 (캔버스는 못 자른다)."""
-            cv.create_rectangle(u(2), g["list"] - u(2), W - u(2), g["list"],
+            cv.create_rectangle(0, 0, W, g["list"],
                                 fill=cd["panel"], outline="", tags=("clipr",))
             cv.create_rectangle(u(2), g["list"] + g["listh"], W - u(2),
                                 g["sep"] - u(2), fill=cd["panel"], outline="",
@@ -36941,7 +37760,8 @@ class Mascot:
             cv.delete("mq")
             cv.create_image(x9, y9, image=band, anchor="w", tags=("mq",))
             st["mqimg"] = band
-            cv.tag_raise("clipr")           # 목록 밖으로 나간 띠는 덮인다
+            cv.tag_raise("clipr")
+            cv.tag_raise("head9")           # 목록 밖으로 나간 띠는 덮인다
 
         def scrollbar(g):
             n = len(rows_now())
@@ -36957,7 +37777,7 @@ class Mascot:
             f = (st["off"][self._bgm_tab] / mo) if mo else 0.0
             ky = ty0 + (ty1 - ty0 - th) * f
             self._rr_soft(cv, bx0, ky, bx1, ky + th, u(2),
-                          fill=self._tint(cd["fill"], 0.35), outline="",
+                          fill=self._mix(cd["track"], cd["sub"], .3), outline="",
                           width=0)
             hit(bx0 - u(6), ty0, bx1 + u(6), ty1, "bar")
 
@@ -36982,7 +37802,8 @@ class Mascot:
                 h9 = max(2.0, hi9 * f9v)
                 cv.create_rectangle(x9 + j9 * gp9, cy9 - h9 / 2.0,
                                     x9 + j9 * gp9 + bw9, cy9 + h9 / 2.0,
-                                    fill="#ffffff", outline="", tags=("eq",))
+                                    fill=st.get("eqcol") or cd["deep"], outline="",
+                                    tags=("eq",))
 
         def now_draw():
             """아래 '지금 곡' 제목 — 길면 띠로 흐른다 (호버와 같은 그림)."""
@@ -36993,14 +37814,13 @@ class Mascot:
             text9, w9, y9, _k = n9
             if "now_t0" not in st:
                 st["now_t0"] = time.time()
-            band = self._pl_marquee(text9, w9, int(u(20)), cd["text"], 9,
+            band = self._pl_marquee(text9, w9, int(u(20)), INK9, 11,
                                     time.time(), st["now_t0"])
             if band is None:
-                cv.create_text(W / 2.0, y9, text=text9, font=self._uf(9, True),
-                               fill=cd["text"], tags=("nowmq",))
+                cv.create_text(u(34), y9, anchor="w", text=text9,
+                               font=self._uf(11, True), fill=INK9, tags=("nowmq",))
                 return
-            cv.create_image(W / 2.0, y9, image=band, anchor="center",
-                            tags=("nowmq",))
+            cv.create_image(u(34), y9, image=band, anchor="w", tags=("nowmq",))
             st["nowimg"] = band
 
         def eq_tick():
@@ -37081,22 +37901,25 @@ class Mascot:
                 fr9 = drag9                 # 끄는 동안은 손 자리를 따른다
             hh9 = max(2.0, u(3))
             self._rr_soft(cv, x0s, ys - hh9, x1s, ys + hh9, hh9,
-                          fill=cd["track"], outline="", width=0, tags="seek")
+                          fill=RAIL9, outline="", width=0, tags="seek")
             kx9 = x0s + (x1s - x0s) * fr9
             if kx9 - x0s > hh9 * 2:
                 self._rr_soft(cv, x0s, ys - hh9, kx9, ys + hh9, hh9,
                               fill=cd["fill"], outline="", width=0, tags="seek")
-            self._soft_dot(cv, kx9, ys, u(6), cd["fill"], outline="#ffffff",
-                           width=1.5, tags="seek")
+            self._soft_dot(cv, kx9, ys, u(6), INK9, tags="seek")
 
             def mmss(v):
                 v = int(max(0, v))
+                if v >= 3600:
+                    return "%d:%02d:%02d" % (v // 3600, v // 60 % 60, v % 60)
                 return "%d:%02d" % (v // 60, v % 60)
 
-            cv.create_text(tx9, ys, anchor="e",
-                           text="%s / %s" % (mmss(fr9 * dur9 if dur9 else pos9),
-                                             mmss(dur9)) if dur9 else "-:-- / -:--",
-                           font=self._uf(7, True), fill=cd["sub"], tags="seek")
+            # 지난 시간은 왼쪽, 전체 길이는 오른쪽
+            f9 = self._uf(8, True)
+            cv.create_text(u(34), ys, anchor="w", font=f9, fill=INK9, tags="seek",
+                           text=mmss(fr9 * dur9 if dur9 else pos9) if dur9 else "-:--")
+            cv.create_text(tx9, ys, anchor="e", font=f9, fill=DIM9, tags="seek",
+                           text=mmss(dur9) if dur9 else "-:--")
 
         def draw_vid(g, vy9):
             """영상 칸 바탕 — 내 목록 화면과 친구 화면이 같이 쓴다.
@@ -37120,29 +37943,20 @@ class Mascot:
                 say9, dark9 = "이 창을 누르면 영상이 보여요", False
             self._rr_soft(cv, u(18), vy9, W - u(18), vy9 + g["vidh"],
                           u(self.VID_R),
-                          fill="#1b1620" if dark9 else cd["soft"],
+                          fill=_dk_keep("#1b1620") if dark9 else cd["track"],
                           outline="", width=0)
             if say9:
                 cv.create_text(W / 2.0, vy9 + g["vidh"] / 2.0, text=say9,
                                font=self._uf(9, True),
-                               fill="#9a91a8" if dark9 else cd["sub"])
+                               fill=_dk_keep("#9a91a8") if dark9 else cd["sub"])
             st["vidbox"] = (u(18), vy9, W - u(36), g["vidh"])
-            # 재생 위치 바 — 영상 바로 아래 (요청: 원하는 자리부터 듣기).
-            # 그리기는 seek_draw 가 하고, 자리만 적어 둔다 (eq_tick 이 돈다).
-            ys9 = vy9 + g["vidh"] + u(self.VID_GAP) / 2.0 + u(self.VID_BAR) / 2.0
-            st["seek"] = (u(18) + u(6), W - u(18) - u(78), ys9, W - u(18))
-            seek_draw()
-            hit(u(18), ys9 - u(9), W - u(18) - u(74), ys9 + u(9), "seek")
-            if st.get("eqjob") is None:
-                st["eqjob"] = win.after(
-                    self.BGM_TICK_EQ,
-                    lambda: self._safe("bgm_eqtick", eq_tick))
 
         def draw_pl(g, line):
             songs = self._pl_songs_mine()     # 펼친 '트는 곡들' (접힘 무관)
             rows9 = self._pl_rows()           # 화면에 그릴 줄 (접힘 반영)
             now9 = time.time()
             st["titles"] = []
+            self._tips9 = []
             st["rows"] = []
             st["rowu"] = {}                   # 곡 번호 → 곡 주소 (지뢰 133)
             st["itemu"] = {}                  # 항목 번호 → 항목 주소
@@ -37151,82 +37965,82 @@ class Mascot:
             st["eq"] = None
             st["nowmq"] = None
             st["nowbox"] = None
-            # 주소 넣기
-            ey = g["ent"]
-            self._rr_soft(cv, u(18), ey, W - u(84), ey + u(34), u(17),
-                          fill="#ffffff", outline=self._tint(cd["border"],
-                                                             0.3), width=1)
-            # 붙여넣기 — 맥은 Cmd+V 가 칸에 안 닿을 때가 있다 (제보).
-            # 칸 오른쪽 **안쪽**에 두어 칸 폭만 그만큼 줄인다.
-            cv.create_window(u(34), ey + u(17), anchor="w", window=ent,
-                             width=int(W - u(84) - u(50) - u(24)),
-                             height=int(u(22)))
-            px9 = W - u(98)
-            self._soft_dot(cv, px9, ey + u(17), u(11),
-                           self._tint(cd["fill"], 0.86))
-            self._gl_clip(cv, px9, ey + u(17), u(11), cd["fill"])
-            hit(px9 - u(13), ey + u(4), px9 + u(13), ey + u(30), "paste")
-            self._rr_soft(cv, W - u(76), ey, W - u(18), ey + u(34), u(17),
-                          fill=cd["fill"], outline="", width=0)
-            cv.create_text(W - u(47), ey + u(17), text="+ 추가",
-                           font=self._uf(9, True), fill="#ffffff")
-            hit(W - u(76), ey, W - u(18), ey + u(34), "add")
-            # 프리셋 셋 — 목록을 세 벌 두고 골라 쓴다 (요청).
-            # 고른 것은 채워서, 나머지는 흰 알약으로.
-            py9 = g["preset"]
-            pw9 = (W - u(36) - u(12)) / 3.0
-            cur9 = self._pl_set_i()
-            for i9 in range(self.PL_SETS):
-                x0p = u(18) + i9 * (pw9 + u(6))
-                on9 = (i9 == cur9)
-                self._rr_soft(cv, x0p, py9, x0p + pw9, py9 + u(32), u(15),
-                              fill=cd["fill"] if on9 else "#ffffff",
-                              outline=("" if on9
-                                       else self._tint(cd["border"], 0.35)),
-                              width=0 if on9 else 1)
-                n9 = self._pl_count(i9)
-                cv.create_text(x0p + pw9 / 2.0, py9 + u(11),
-                               text=self._pl_set_name(i9),
-                               font=self._uf(9, True),
-                               fill="#ffffff" if on9 else cd["text"])
-                if (self.us.get("yt_share_i") is not None
-                        and self._pl_share_i() == i9):
-                    # 대표 목록 — 친구들이 듣는 것. 오른쪽 위 작은 표식
-                    self._rr_soft(cv, x0p + pw9 - u(30), py9 - u(6),
-                                  x0p + pw9 - u(4), py9 + u(7), u(6),
-                                  fill="#ffffff" if on9 else cd["fill"],
-                                  outline=cd["fill"] if on9 else "",
-                                  width=1 if on9 else 0)
-                    cv.create_text(x0p + pw9 - u(17), py9 + u(0.5),
-                                   text="대표", font=self._uf(6, True),
-                                   fill=cd["fill"] if on9 else "#ffffff")
-                cv.create_text(x0p + pw9 / 2.0, py9 + u(23),
-                               text=("%d곡" % n9) if n9 else "비어 있어요",
-                               font=self._uf(7, True),
-                               fill="#ffffff" if on9 else cd["sub"])
-                hit(x0p, py9, x0p + pw9, py9 + u(32), "set", i9)
-            if self._feat_new("pl_set"):                 # 새로움 점 (우클릭 설정)
-                self._feat_dot(cv, u(18) + u(2), py9 + u(2))
-            if self._feat_spot_on("bgm_set"):            # '보여 줘' 테두리
-                self._feat_ring(cv, u(18), py9, W - u(18), py9 + u(32), u(15))
-                self._feat_spot_clear_later(win)
-            draw_vid(g, g["vid"])
+            def head_pl():
+                # 주소 넣기
+                ey = g["ent"]
+                # 붙여넣기 — 맥은 Cmd+V 가 칸에 안 닿을 때가 있다 (제보).
+                # 칸 오른쪽 **안쪽**에 두어 칸 폭만 그만큼 줄인다.
+                ax9 = W - u(18) - u(34)
+                self._rr_soft(cv, u(18), ey, ax9 - u(6), ey + u(34), u(10), fill="#ffffff")
+                cv.create_window(u(30), ey + u(17), anchor="w", window=ent,
+                                 width=int(ax9 - u(6) - u(34) - u(30)), height=int(u(22)))
+                cv.create_window(u(32), ey + u(17), anchor="w", window=hint, tags=("hint",),
+                                 height=int(u(20)))
+                hint_sync()
+                px9 = ax9 - u(6) - u(18)
+                self._gl_clip(cv, px9, ey + u(17), u(12), cd["sub"])
+                hit(px9 - u(15), ey + u(2), px9 + u(15), ey + u(32), "paste")
+                self._tips9.append((px9 - u(15), ey, px9 + u(15), ey + u(34), "붙여넣기"))
+                self._rr_soft(cv, ax9, ey, W - u(18), ey + u(34), u(10), fill=cd["fill"])
+                self._bd_ic(cv, "l_plus", ax9 + u(17), ey + u(17), u(18), cd["on"])
+                hit(ax9, ey, W - u(18), ey + u(34), "add")
+                self._tips9.append((ax9, ey, W - u(18), ey + u(34), "목록에 담기"))
+                # 프리셋 셋 — 목록을 세 벌 두고 골라 쓴다 (요청).
+                # 고른 것은 채워서, 나머지는 흰 알약으로.
+                py9 = g["preset"]
+                pw9 = (W - u(36) - u(12)) / 3.0
+                cur9 = self._pl_set_i()
+                for i9 in range(self.PL_SETS):
+                    x0p = u(18) + i9 * (pw9 + u(6))
+                    on9 = (i9 == cur9)
+                    self._rr_soft(cv, x0p, py9, x0p + pw9, py9 + u(34), u(10),
+                                  fill=cd["text"] if on9 else "#ffffff")
+                    ti9 = (_dk_keep(_DARK_BLACK) if self._dark else "#ffffff") if on9 \
+                        else cd["text"]
+                    n9 = self._pl_count(i9)
+                    f9 = self._uf(9, 2 if on9 else 1)
+                    c9 = str(n9) if n9 else ""
+                    f9c = self._uf(8, True)
+                    cw9 = self._mw(c9, f9c) + u(5) if c9 else 0
+                    t9 = self._fit_text(cv, self._pl_set_name(i9), f9, pw9 - u(16) - cw9)
+                    x9 = x0p + (pw9 - self._mw(t9, f9) - cw9) / 2.0
+                    cv.create_text(x9, py9 + u(17), anchor="w", text=t9, font=f9, fill=ti9)
+                    if c9:
+                        cv.create_text(x9 + self._mw(t9, f9) + u(5), py9 + u(17.5), anchor="w",
+                                       text=c9, font=f9c, fill=self._mix(cd["text"], "#ffffff",
+                                                                         .62) if on9 and not
+                                       self._dark else (ti9 if on9 else cd["sub"]))
+                    if (self.us.get("yt_share_i") is not None
+                            and self._pl_share_i() == i9):
+                        # 대표 목록 — 친구들이 듣는 것. 오른쪽 위 작은 표식
+                        self._rr_soft(cv, x0p + pw9 - u(30), py9 - u(6),
+                                      x0p + pw9 - u(4), py9 + u(7), u(6),
+                                      fill=cd["fill"])
+                        cv.create_text(x0p + pw9 - u(17), py9 + u(0.5),
+                                       text="대표", font=self._uf(6, 2), fill=cd["on"])
+                    hit(x0p, py9, x0p + pw9, py9 + u(34), "set", i9)
+                if self._feat_new("pl_set"):                 # 새로움 점 (우클릭 설정)
+                    self._feat_dot(cv, u(18) + u(2), py9 + u(2))
+                if self._feat_spot_on("bgm_set"):            # '보여 줘' 테두리
+                    self._feat_ring(cv, u(18), py9, W - u(18), py9 + u(34), u(10))
+                    self._feat_spot_clear_later(win)
+                draw_vid(g, g["vid"])
+
             if not songs:
                 by = g["list"]
                 self._rr_soft(cv, u(18), by, W - u(18), by + g["listh"],
-                              u(18), fill=cd["soft"], outline="", width=0)
+                              u(13), fill="#ffffff")
                 cy = by + g["listh"] / 2.0
-                self._soft_dot(cv, W / 2.0, cy - u(34), u(26),
-                               self._tint(cd["fill"], 0.65))
-                self._gl_note(cv, W / 2.0, cy - u(34), u(32), cd["fill"])
+                self._soft_dot(cv, W / 2.0, cy - u(34), u(26), cd["soft"])
+                self._gl_note(cv, W / 2.0, cy - u(34), u(30), cd["deep"])
                 cv.create_text(W / 2.0, cy + u(4), text="아직 곡이 없어요",
                                font=self._uf(11, True), fill=cd["text"])
                 cv.create_text(W / 2.0, cy + u(26),
                                text="위 칸에 유튜브 주소를 붙여 넣고 추가를 눌러요",
-                               font=self._uf(8, True), fill=cd["sub"])
+                               font=self._uf(9, True), fill=cd["sub"])
                 cv.create_text(W / 2.0, cy + u(42),
                                text="재생목록 주소도 통째로 넣을 수 있어요",
-                               font=self._uf(8, True), fill=cd["sub"])
+                               font=self._uf(9, True), fill=cd["sub"])
             else:
                 # 재생목록은 접었다 폈다 하므로 '그릴 줄'(rows9)과 '트는
                 # 곡'(songs)이 다르다. 켜짐은 번호가 아니라 **주소**로
@@ -37241,9 +38055,12 @@ class Mascot:
                 fmap9 = {}
                 for j9, s9m in enumerate(songs):
                     fmap9.setdefault(str(s9m.get("u") or ""), j9)
+                n9 = min(g["listh"], len(rows9) * g["rowh"]) + u(2)
+                self._rr_soft(cv, u(18), g["list"], right_x(g), g["list"] + n9,
+                              u(13), fill="#ffffff")
                 rx = right_x(g)          # 줄마다 다시 세면 O(n²) 이다
                 for i9, (kind9, pi9, _ci9, sg) in enumerate(rows9):
-                    y0 = g["list"] + g["rowh"] * i9 - st["off"]["pl"]
+                    y0 = g["list"] + u(2) + g["rowh"] * i9 - st["off"]["pl"]
                     if y0 >= g["list"] + g["listh"] or \
                             y0 + g["rowh"] <= g["list"]:
                         continue
@@ -37265,29 +38082,25 @@ class Mascot:
                     lx9 = u(38) if kid9 else u(18)      # 자식은 들여쓴다
                     dx9 = u(58) if kid9 else u(40)      # 왼쪽 동그라미
                     tx9 = u(80) if kid9 else u(62)      # 제목 시작
-                    y1 = y0 + g["rowh"] - u(6)
+                    y1 = y0 + g["rowh"] - u(2)
+                    hot9 = st.get("hovrow") == i9      # 커서가 있는 줄에만 단추를 보인다
                     # 줄을 누르면 그 곡으로 간다 (요청 — 시중 재생기처럼).
                     # **오른쪽 단추들보다 먼저** 적는다: find 가 뒤에서부터
                     # 찾으므로 나중에 적은 ✕·▲▼·▶·▸ 가 이긴다.
                     st["rows"].append((lx9, y0, rx - u(88), y1, i9))
                     hit(lx9, y0, rx - u(88), y1, "pick", fi9)
                     hv9 = bool(st.get("hovrow") == i9 and not on)
-                    self._rr_soft(cv, lx9, y0, rx, y1, u(14),
-                                  fill=(self._tint(cd["fill"], 0.82) if on
-                                        else (self._tint(cd["fill"], 0.90)
-                                              if hv9 else (cd["soft"] if kid9
-                                                           else "#ffffff"))),
-                                  outline=(cd["fill"] if on else
-                                           (self._tint(cd["fill"], 0.5) if hv9
-                                            else self._tint(cd["border"],
-                                                            0.5))),
-                                  width=1)
+                    if on or hv9:
+                        self._rr_soft(cv, lx9 + u(4), y0, rx - u(4), y1, u(10),
+                                      fill=cd["soft"] if on else self._box_tone())
                     cy = (y0 + y1) / 2.0
                     # 제목 + 부제를 한 덩어리로 세로 정중앙 (요청).
                     # **✕·▲▼ 앞에서 끊는다** — 예전 한계가 느슨해 긴 제목이
                     # 단추와 겹쳤다 (제보). 대신 커서를 올리면 흐른다.
                     full9 = str(sg.get("t") or "")
-                    lim = rx - u(100) - u(62)     # ✕ 상자 앞 16px 까지
+                    # ✕ 상자 앞까지. 단추가 없는 줄은 길이 글자 앞까지 쓴다
+                    lim = rx - tx9 - (u(92) if hot9 and not kid9 else
+                                      u(42) if on or hot9 else u(66))
                     f9 = self._uf(10, True)
                     fits9 = self._mw(full9, f9) <= lim
                     t9 = full9
@@ -37319,10 +38132,10 @@ class Mascot:
                     st["titles"].append((tx9, cy - u(17), tx9 + lim,
                                          cy + u(1), i9, fits9))
                     cv.create_text(tx9, cy + u(8), anchor="w",
-                                   text=self._pl_sub(sg),
+                                   text=(self._pl_sub(sg) if self._pl_is_set(sg) or
+                                         not self._pl_dur(sg.get("d")) else
+                                         str(sg.get("a") or "유튜브")),
                                    font=self._uf(8, True), fill=cd["sub"])
-                    self._soft_dot(cv, dx9, cy, u(11) if kid9 else u(13),
-                                   cd["fill"] if on else cd["track"])
                     if kids9:
                         # 펼치기 ▸▾ — 동그라미가 곧 단추다. 카드 위쪽 띠처럼
                         # 자리가 좁아 번호 옆에 따로 둘 수 없다 (지뢰 88).
@@ -37332,9 +38145,8 @@ class Mascot:
                         # 트는 중인 것은 줄 색이 이미 알려 준다.
                         # 켜진 줄은 동그라미가 채움색이라 세모를 흰색으로
                         # 해야 보인다 (▶ 단추와 같은 규칙).
-                        self._gl_tri(cv, dx9, cy, u(13),
-                                     "#ffffff" if on else cd["sub"],
-                                     bool(sg.get("open")))
+                        self._bd_ic(cv, "l_down" if sg.get("open") else "l_right",
+                                    dx9, cy, u(15), cd["deep"] if on else cd["sub"])
                         hit(dx9 - u(14), cy - u(14), dx9 + u(14), cy + u(14),
                             "plopen", str(sg.get("u") or ""))
                     elif on:
@@ -37347,41 +38159,42 @@ class Mascot:
                         cv.create_text(dx9, cy, text=str(fi9 + 1),
                                        font=self._uf(8 if kid9 else 9, True),
                                        fill=cd["sub"])
-                    # 오른쪽 — 재생/멈춤 · 순서 · 빼기
-                    bx = rx - u(22)
-                    self._soft_dot(cv, bx, cy, u(11),
-                                   cd["fill"] if on else cd["track"])
+                    # 오른쪽 — 재생/멈춤 · 순서 · 빼기. 커서를 올린 줄에만 보인다
+                    # (늘 보이면 줄마다 단추가 넷이라 제목이 안 읽힌다). 누르는
+                    # 자리는 늘 있다 — 누를 때는 어차피 커서가 그 위에 있다.
+                    bx = rx - u(24)
                     if on and self._yt.get("playing"):
-                        self._gl_pause(cv, bx, cy, u(9), "#ffffff")
+                        self._bd_ic(cv, "l_pause", bx, cy, u(16), cd["deep"])
+                    elif on or hot9:
+                        self._bd_ic(cv, "l_play", bx, cy, u(15),
+                                    cd["deep"] if on else cd["text"])
                     else:
-                        self._gl_play(cv, bx, cy, u(8),
-                                      "#ffffff" if on else cd["fill"])
+                        d9 = self._pl_dur(sg.get("d"))
+                        if d9:
+                            cv.create_text(rx - u(14), cy, anchor="e", text=d9,
+                                           font=self._uf(8, True), fill=cd["sub"])
                     hit(bx - u(12), cy - u(12), bx + u(12), cy + u(12),
                         "row", fi9)
                     if kid9:
                         continue      # 순서·빼기는 **재생목록 단위**다 (요청)
-                    cv.create_text(bx - u(30), cy - u(5), text="▲",
-                                   font=self._uf(7, True), fill=cd["sub"])
-                    cv.create_text(bx - u(30), cy + u(6), text="▼",
-                                   font=self._uf(7, True), fill=cd["sub"])
+                    if hot9:
+                        self._bd_ic(cv, "l_up", bx - u(30), cy - u(6), u(13), cd["sub"])
+                        self._bd_ic(cv, "l_down", bx - u(30), cy + u(7), u(13), cd["sub"])
+                        self._bd_ic(cv, "l_x", bx - u(52), cy, u(13), cd["sub"])
                     hit(bx - u(38), cy - u(12), bx - u(22), cy, "up", pi9)
                     hit(bx - u(38), cy, bx - u(22), cy + u(12), "down", pi9)
-                    for s9 in (1, -1):
-                        cv.create_line(bx - u(55), cy - u(3) * s9,
-                                       bx - u(49), cy + u(3) * s9,
-                                       fill=self._tint(cd["sub"], 0.3),
-                                       width=2, capstyle="round")
                     hit(bx - u(62), cy - u(11), bx - u(42), cy + u(11),
                         "del", pi9)
                 clip(g)
                 scrollbar(g)
                 # 곡이 보이는 칸보다 적으면 안내를 **마지막 줄 바로 아래**로
                 # 올린다 (창을 키웠을 때 가운데가 휑해 보이지 않게)
-                hy9 = g["list"] + g["rowh"] * min(g["vis"], len(rows9)) + u(8)
+                hy9 = g["list"] + g["rowh"] * min(g["vis"], len(rows9)) + u(13)
                 self._gtext(cv, W / 2.0, hy9,
-                               text="%d곡 · 휠로 내려 더 봐요 · 화살표로 순서를 바꿔요"
+                               text="%d곡 · 줄에 커서를 올리면 순서를 바꿔요"
                                     % len(songs),
-                               font=self._uf(8, True), fill=cd["sub"])
+                               font=self._uf(9, True), fill=cd["sub"])
+            on_top9(head_pl)
             draw_ctrl(g, line)
 
         def draw_ctrl(g, line):
@@ -37389,16 +38202,16 @@ class Mascot:
 
             내 목록 화면과 친구 화면이 같이 쓴다.
             """
-            # 조작줄 — **지금 곡이 재생바 위**에 온다 (요청)
+            # 재생 판 — 지금 곡 · 위치 바 · 단추 (목업)
             sy = g["sep"]
-            cv.create_line(u(18), sy, W - u(18), sy, fill=line)
-            ny9 = sy + u(21)
+            x0d, x1d = u(18), W - u(18)
+            self._rr_soft(cv, x0d, sy, x1d, sy + u(112), u(14), fill=DECK9)
+            ny9 = sy + u(20)
             now9 = self._pl_now_label()     # 친구 목록이면 누구 것인지도
             f9n = self._uf(11, True)          # 한 단계 크게 (요청)
-            lim9 = W - u(56) - (u(46) if self._vid_ok() else 0)
+            lim9 = x1d - x0d - u(32) - (u(36) if self._vid_ok() else 0)
             fitn9 = (not now9) or self._mw(now9, f9n) <= lim9
-            st["nowbox"] = (W / 2.0 - lim9 / 2.0, ny9 - u(12),
-                            W / 2.0 + lim9 / 2.0, ny9 + u(12), fitn9)
+            st["nowbox"] = (u(34), ny9 - u(12), u(34) + lim9, ny9 + u(12), fitn9)
             if not fitn9 and st.get("hov") == "now":
                 # 커서를 올렸을 때만 흐른다 (요청 — 늘 흐르니 안 예뻤다)
                 st["nowmq"] = (now9, int(lim9), ny9, now9)
@@ -37409,56 +38222,53 @@ class Mascot:
                     while t9n and self._mw(t9n + "…", f9n) > lim9:
                         t9n = t9n[:-1]
                     t9n = (t9n + "…") if t9n else "…"
-                self._gtext(cv, W / 2.0, ny9,
-                            text=t9n or "틀 곡을 골라 주세요", font=f9n,
-                            fill=cd["text"] if now9 else cd["sub"])
+                cv.create_text(u(34), ny9, anchor="w", text=t9n or "틀 곡을 골라 주세요",
+                               font=f9n, fill=INK9 if now9 else DIM9)
             if self._vid_ok():
-                # 제목 **앞**에 여닫기 단추 (요청). 제목은 가운데 정렬이라
-                # 글자 폭을 재서 그 왼쪽에 둔다.
-                tw9 = min(self._mw(now9 or "틀 곡을 골라 주세요", f9n), lim9)
-                bx9 = W / 2.0 - tw9 / 2.0 - u(22)      # ♪ 와 닿지 않게
+                # 영상 여닫기 (요청) — 제목 줄 오른쪽 끝
+                bx9 = x1d - u(22)
                 on9 = self._vid_on()
-                self._soft_dot(cv, bx9, ny9, u(11),
-                               cd["fill"] if on9 else "#ffffff",
-                               outline=("" if on9
-                                        else self._tint(cd["border"], 0.3)),
-                               width=0 if on9 else 1.5)
-                # 캠코더 그림 — 동그라미 안 한가운데, 테두리와 여유를 둔다
-                self._gl_video(cv, bx9, ny9, u(7),
-                               "#ffffff" if on9 else cd["fill"])
-                hit(bx9 - u(12), ny9 - u(12), bx9 + u(12), ny9 + u(12),
-                    "vidtoggle")
+                if on9:
+                    self._rr_soft(cv, bx9 - u(13), ny9 - u(12), bx9 + u(13), ny9 + u(12),
+                                  u(8), fill=cd["fill"])
+                self._gl_video(cv, bx9, ny9, u(7.5), cd["on"] if on9 else INK9)
+                hit(bx9 - u(14), ny9 - u(13), bx9 + u(14), ny9 + u(13), "vidtoggle")
+                self._tips9.append((bx9 - u(14), ny9 - u(13), bx9 + u(14), ny9 + u(13),
+                                    "영상 접기" if on9 else "영상 보기"))
                 if self._feat_new("pl_video"):              # 새로움 점
-                    self._feat_dot(cv, bx9 + u(9), ny9 - u(9))
+                    self._feat_dot(cv, bx9 + u(11), ny9 - u(11))
                 if self._feat_spot_on("bgm_video"):         # '보여 줘' 테두리
-                    self._feat_ring(cv, bx9 - u(11), ny9 - u(11), bx9 + u(11),
-                                    ny9 + u(11), u(11))
+                    self._feat_ring(cv, bx9 - u(14), ny9 - u(13), bx9 + u(14),
+                                    ny9 + u(13), u(8))
                     self._feat_spot_clear_later(win)
-            cy = sy + u(56)
+            # 재생 위치 바 (요청: 원하는 자리부터 듣기). 그리기는 seek_draw 가
+            # 하고, 자리만 적어 둔다 (eq_tick 이 돈다).
+            ys9 = sy + u(45)
+            st["seek"] = (u(34) + u(50), x1d - u(16) - u(52), ys9, x1d - u(16))
+            seek_draw()
+            hit(u(34) + u(44), ys9 - u(9), x1d - u(16) - u(46), ys9 + u(9), "seek")
+            if st.get("eqjob") is None:
+                st["eqjob"] = win.after(
+                    self.BGM_TICK_EQ,
+                    lambda: self._safe("bgm_eqtick", eq_tick))
+            cy = sy + u(83)
             playing = bool(self._yt.get("playing"))
             # ■ 정지는 다음 단추 오른쪽 — 보통 재생기들이 두는 자리 (요청).
             # 재생기가 살아 있을 때만 그린다 (꺼져 있으면 누를 일이 없다).
-            btns9 = [(-u(52), "prev"), (0, "toggle"), (u(52), "next")]
+            btns9 = [(-u(54), "prev"), (0, "toggle"), (u(54), "next")]
             spot9 = self._feat_spot_on("bgm_stop")
             if self._yt_alive() or spot9:
-                btns9.append((u(96), "stop"))
+                btns9.append((u(98), "stop"))
             for dx, act in btns9:
-                r9 = u(18) if act == "toggle" else u(11) if act == "stop" else u(13)
+                r9 = u(20) if act == "toggle" else u(13)
                 bx = W / 2.0 + dx
-                self._soft_dot(cv, bx, cy, r9,
-                               cd["fill"] if act == "toggle" else "#ffffff",
-                               outline=("" if act == "toggle"
-                                        else self._tint(cd["border"], 0.3)),
-                               width=0 if act == "toggle" else 1.5)
                 if act == "toggle":
-                    if playing:
-                        self._gl_pause(cv, bx, cy, u(14), "#ffffff")
-                    else:
-                        self._gl_play(cv, bx, cy, u(13), "#ffffff")
+                    self._soft_dot(cv, bx, cy, r9, cd["fill"])
+                    self._bd_ic(cv, "l_pause" if playing else "l_play", bx, cy, u(20),
+                                cd["on"])
                 elif act == "stop":
-                    self._gl_stop(cv, bx, cy, u(8),
-                                  cd["fill"] if self._yt_alive()
-                                  else self._tint(cd["fill"], 0.5))
+                    self._bd_ic(cv, "l_stop", bx, cy, u(18),
+                                INK9 if self._yt_alive() else DIM9)
                     if self._feat_new("pl_stop"):            # 새로움 점
                         self._feat_dot(cv, bx + r9 - u(2), cy - r9 + u(2))
                     if spot9:                                # '보여 줘' 테두리
@@ -37466,72 +38276,54 @@ class Mascot:
                                         cy + r9, r9)
                         self._feat_spot_clear_later(win)
                 else:
-                    self._gl_skip(cv, bx, cy, u(9), cd["fill"],
-                                  1 if act == "next" else -1)
+                    self._bd_ic(cv, "l_" + act, bx, cy, u(20), INK9)
                 if act != "stop" or self._yt_alive():
                     hit(bx - r9, cy - r9, bx + r9, cy + r9, act)
-            if (st.get("eq") or st.get("nowmq")) and st.get("eqjob") is None:
-                st["eqjob"] = win.after(
-                    self.BGM_TICK_EQ,
-                    lambda: self._safe("bgm_eqtick", eq_tick))
             # 재생 방식
-            my = cy + u(38)
-            pw = u(86)
-            gp = u(8)
-            x9 = W / 2.0 - (pw * 3 + gp * 2) / 2.0
-            for name, lab in (("seq", "순서대로"), ("shuffle", "섞어서"),
-                              ("one", "한 곡 반복")):
+            my = sy + u(122)
+            self._rr_soft(cv, x0d, my, x1d, my + u(30), u(10), fill=cd["track"])
+            pw = (x1d - x0d - u(4)) / 3.0
+            for i9, (name, lab) in enumerate((("seq", "순서대로"), ("shuffle", "섞어서"),
+                                              ("one", "한 곡 반복"))):
+                x9 = x0d + u(2) + pw * i9
                 on = (self._pl_mode() == name)
-                self._rr_soft(cv, x9, my, x9 + pw, my + u(26), u(13),
-                              fill=cd["fill"] if on else "#ffffff",
-                              outline="" if on else self._tint(cd["border"],
-                                                               0.3),
-                              width=0 if on else 1)
-                cv.create_text(x9 + pw / 2.0, my + u(13), text=lab,
-                               font=self._uf(9, True),
-                               fill="#ffffff" if on else cd["sub"])
-                hit(x9, my, x9 + pw, my + u(26), "mode", name)
-                x9 += pw + gp
-            # 볼륨
-            vy = my + u(44)
-            self._gl_speaker(cv, u(32), vy, cd["sub"])
-            vx0, vx1 = u(52), W - u(52)
-            v9 = max(0, min(100, int(self.us.get("yt_volume", 55))))
-            self._rr_soft(cv, vx0, vy - u(3), vx1, vy + u(3), u(3),
-                          fill=cd["track"], outline="", width=0)
-            kx = vx0 + (vx1 - vx0) * v9 / 100.0
-            if kx > vx0 + u(4):
-                self._rr_soft(cv, vx0, vy - u(3), kx, vy + u(3), u(3),
-                              fill=self._tint(cd["fill"], 0.45), outline="",
-                              width=0)
-            self._soft_dot(cv, kx, vy, u(7), "#ffffff", outline=cd["fill"],
-                           width=1.5)
-            cv.create_text(W - u(44), vy, anchor="w", text="%d%%" % v9,
-                           font=self._uf(8, True), fill=cd["sub"])
-            hit(vx0 - u(8), vy - u(12), vx1 + u(8), vy + u(12), "vol")
-            # 계정
-            ay = H - u(30)
+                if on:
+                    self._rr_soft(cv, x9, my + u(2), x9 + pw, my + u(28), u(8),
+                                  fill="#ffffff")
+                cv.create_text(x9 + pw / 2.0, my + u(15), text=lab,
+                               font=self._uf(9, 2 if on else 1),
+                               fill=cd["text"] if on else cd["sub"])
+                hit(x9, my, x9 + pw, my + u(30), "mode", name)
+            # 맨 아랫줄 — 왼쪽 볼륨, 오른쪽 계정
+            vy = sy + u(174)
             signed = bool(self.us.get("yt_signed"))
             can9 = self._yt_login_ok()
-            self._soft_dot(cv, u(30), ay, u(4),
-                           "#8fd18f" if (signed or not can9) else cd["sub"])
-            if not can9:
-                # 맥은 로그인 자리가 아예 없다 — 있는 척하지 않는다 (제보)
-                cv.create_text(u(40), ay, anchor="w",
-                               text="로그인 없이 바로 들을 수 있어요",
-                               font=self._uf(8, True), fill=cd["sub"])
-            else:
-                self._gtext(cv, u(40), ay, anchor="w",
-                            text="유튜브 계정 · " + ("로그인됨" if signed
-                                                 else "로그인 안 됨"),
-                            font=self._uf(8, True),
-                            fill=cd["text"] if signed else cd["sub"])
-                self._rr_soft(cv, W - u(96), ay - u(11), W - u(18),
-                              ay + u(11), u(11), fill=cd["track"],
-                              outline="", width=0)
-                cv.create_text(W - u(57), ay, text="다시 로그인",
-                               font=self._uf(8, True), fill=cd["sub"])
-                hit(W - u(96), ay - u(11), W - u(18), ay + u(11), "login")
+            f9a = self._uf(8, True)
+            lab = ("다시 로그인" if signed else "유튜브 로그인") if can9 else ""
+            aw9 = self._mw(lab, f9a) + u(30) if lab else 0
+            if lab:
+                self._rr_soft(cv, x1d - aw9, vy - u(13), x1d, vy + u(13), u(9),
+                              fill="#ffffff")
+                self._soft_dot(cv, x1d - aw9 + u(12), vy, u(3.5),
+                               "#35b374" if signed else self._mix(cd["track"], cd["sub"], .5))
+                cv.create_text(x1d - aw9 + u(20), vy, anchor="w", text=lab, font=f9a,
+                               fill=cd["text"])
+                hit(x1d - aw9, vy - u(13), x1d, vy + u(13), "login")
+                self._tips9.append((x1d - aw9, vy - u(13), x1d, vy + u(13),
+                                    "유튜브 계정 · " + ("로그인됨" if signed
+                                                  else "로그인 안 됨")))
+            self._bd_ic(cv, "l_vol", u(30), vy, u(18), cd["sub"])
+            vx0, vx1 = u(48), x1d - (aw9 + u(12) if lab else 0) - u(34)
+            st["volx"] = (vx0, vx1)
+            v9 = max(0, min(100, int(self.us.get("yt_volume", 55))))
+            self._rr_soft(cv, vx0, vy - u(3), vx1, vy + u(3), u(3), fill=cd["track"])
+            kx = vx0 + (vx1 - vx0) * v9 / 100.0
+            if kx > vx0 + u(6):
+                self._rr_soft(cv, vx0, vy - u(3), kx, vy + u(3), u(3), fill=cd["fill"])
+            self._soft_dot(cv, kx, vy, u(8), "#ffffff", outline=cd["fill"], width=u(2.2))
+            cv.create_text(vx1 + u(32), vy, anchor="e", text="%d" % v9,
+                           font=self._uf(9, 2), fill=cd["text"])
+            hit(vx0 - u(8), vy - u(12), vx1 + u(8), vy + u(12), "vol")
 
         # ── 환경음 탭 ────────────────────────────────────────────────
 
@@ -37551,7 +38343,8 @@ class Mascot:
             st["eq"] = None
             st["nowmq"] = None
             st["nowbox"] = None
-            hy0 = u(98)
+            hy0 = u(56)
+            self._tips9 = []
 
             def draw_fr_head():
                 """머리말 — **칸과 덮개를 다 그린 뒤에** 부른다.
@@ -37563,14 +38356,13 @@ class Mascot:
                 """
                 cv.create_text(u(18), hy0 + u(10), anchor="w",
                                text="친구들의 플레이리스트",
-                               font=self._uf(13, True), fill=cd["text"])
-                self._rr_soft(cv, W - u(108), hy0 + u(8), W - u(18),
-                              hy0 + u(30), u(11),
-                              fill=self._tint(cd["fill"], 0.82),
-                              outline="", width=0)
-                cv.create_text(W - u(63), hy0 + u(19), text="‹ 내 목록",
-                               font=self._uf(8, True), fill=cd["text"])
-                hit(W - u(108), hy0 + u(8), W - u(18), hy0 + u(30), "fback")
+                               font=self._uf(12, 2), fill=cd["text"])
+                self._rr_soft(cv, W - u(96), hy0 - u(3), W - u(18),
+                              hy0 + u(24), u(9), fill="#ffffff")
+                self._bd_ic(cv, "l_left", W - u(84), hy0 + u(10.5), u(13), cd["text"])
+                cv.create_text(W - u(74), hy0 + u(10.5), anchor="w", text="내 목록",
+                               font=self._uf(9, True), fill=cd["text"])
+                hit(W - u(96), hy0 - u(3), W - u(18), hy0 + u(24), "fback")
 
             people = self._pl_friends()
             top9 = g["fr"]
@@ -37578,8 +38370,8 @@ class Mascot:
             if not people:
                 cy = top9 + g["frlist"] / 2.0
                 self._soft_dot(cv, W / 2.0, cy - u(30), u(26),
-                               self._tint(cd["fill"], 0.65))
-                self._gl_person(cv, W / 2.0, cy - u(30), u(20), cd["fill"])
+                               cd["soft"])
+                self._gl_person(cv, W / 2.0, cy - u(30), u(20), cd["deep"])
                 cv.create_text(W / 2.0, cy + u(8),
                                text="목록을 켜 둔 친구가 아직 없어요",
                                font=self._uf(11, True), fill=cd["text"])
@@ -37608,16 +38400,10 @@ class Mascot:
                 y1 = y + rh9
                 if y1 > top9 - u(2) and y < lim9 + u(2):
                     self._rr_soft(cv, x0, y, x1, y1, u(16),
-                                  fill=(self._tint(cd["fill"], 0.90) if sel
-                                        else "#ffffff"),
-                                  outline=(cd["fill"] if sel
-                                           else self._tint(cd["border"], 0.5)),
-                                  width=1.2)
+                                  fill="#ffffff", outline=cd["fill"] if sel else "",
+                                  width=1.5 if sel else 0)
                     cy = (y + y1) / 2.0
                     ar9 = u(20)
-                    self._soft_dot(cv, x0 + u(30), cy, ar9 + u(1.5),
-                                   cd["fill"] if sel
-                                   else self._tint(cd["border"], 0.2))
                     face = self._pl_face(slot, ar9 * 2)
                     if face is not None:
                         cv.create_image(x0 + u(30), cy, image=face,
@@ -37640,21 +38426,14 @@ class Mascot:
                         cv.create_text(x0 + u(60), cy + u(15), anchor="w",
                                        text=("♪ " + pe["now"])[:34],
                                        font=self._uf(8, True),
-                                       fill=cd["fill"] if sel else cd["sub"])
+                                       fill=cd["deep"])
                     st["frows"].append((x0, y, x1 - u(44), y1))
                     hit(x0, y, x1 - u(44), y1, "fsel", slot)
                     bx = x1 - u(26)
                     on9 = (slot == playing_slot)
-                    self._soft_dot(cv, bx, cy, u(12),
-                                   cd["fill"] if on9 else "#ffffff",
-                                   outline=("" if on9
-                                            else self._tint(cd["border"], 0.3)),
-                                   width=0 if on9 else 1.5)
-                    if on9 and self._yt.get("playing"):
-                        self._gl_pause(cv, bx, cy, u(9), "#ffffff")
-                    else:
-                        self._gl_play(cv, bx, cy, u(9),
-                                      "#ffffff" if on9 else cd["fill"])
+                    self._soft_dot(cv, bx, cy, u(14), cd["fill"] if on9 else cd["soft"])
+                    self._bd_ic(cv, "l_pause" if on9 and self._yt.get("playing")
+                                else "l_play", bx, cy, u(15), cd["on"] if on9 else cd["text"])
                     hit(bx - u(13), cy - u(13), bx + u(13), cy + u(13),
                         "fplay", slot)
                 y = y1 + u(8)
@@ -37671,23 +38450,16 @@ class Mascot:
                     if sy1 > top9 - u(2) and sy0 < lim9 + u(2):
                         on9 = (slot == playing_slot and i9 == self._pl_i)
                         self._rr_soft(cv, x0 + u(22), sy0, x1, sy1, u(12),
-                                      fill=(self._tint(cd["fill"], 0.93) if on9
-                                            else "#ffffff"),
-                                      outline=(cd["fill"] if on9 else
-                                               self._tint(cd["border"], 0.7)),
-                                      width=1)
+                                      fill=cd["soft"] if on9 else "#ffffff")
                         cy9 = (sy0 + sy1) / 2.0
-                        self._soft_dot(cv, x0 + u(40), cy9, u(9),
-                                       cd["fill"] if on9
-                                       else self._tint(cd["fill"], 0.85))
                         if on9 and sy0 >= top9 and sy1 <= lim9:
                             # 반쯤 가려진 줄에 세우면 막대가 덮개·영상 칸
                             # 위로 올라온다 (eq_draw 가 나중에 그린다).
                             st["eq"] = (x0 + u(40), cy9)
                         else:
                             cv.create_text(x0 + u(40), cy9, text=str(i9 + 1),
-                                           font=self._uf(8, True),
-                                           fill=cd["text"])
+                                           font=self._uf(9, True),
+                                           fill=cd["sub"])
                         t9 = str(sg.get("t") or "노래")
                         f9 = self._uf(9, True)
                         lim = x1 - u(70) - (x0 + u(56))
@@ -37710,8 +38482,7 @@ class Mascot:
             # **본문 위끝부터** 덮는다 — 예전에는 hy0+u(40) 부터라 머리말을
             # 줄이자 위아래가 뒤집혀 한 픽셀도 안 덮였고, 목록을 내리면
             # 카드가 제목·단추를 통째로 가렸다. 머리말은 이 뒤에 다시 그린다.
-            cv.create_rectangle(u(2), g["body"] - u(2), W - u(2),
-                                max(g["body"] - u(2), top9),
+            cv.create_rectangle(0, 0, W, top9,
                                 fill=cd["panel"], outline="", tags=("clipr",))
             cv.create_rectangle(u(2), lim9, W - u(2), g["sep"] - u(2),
                                 fill=cd["panel"], outline="", tags=("clipr",))
@@ -37737,9 +38508,6 @@ class Mascot:
                 return
             names = list(self._amb.names)
             mixv = self._amb_mix()
-            self._gtext(cv, u(20), u(104), anchor="w",
-                           text="여러 개를 겹쳐 틀 수 있어요 · 각자 볼륨을 줘요",
-                           font=self._uf(8, True), fill=cd["sub"])
             for i9, name in enumerate(names):
                 y0 = g["list"] + g["rowh"] * i9 - st["off"]["amb"]
                 if y0 >= g["list"] + g["listh"] or \
@@ -37749,26 +38517,20 @@ class Mascot:
                 y1 = y0 + g["rowh"] - u(8)
                 rx = right_x(g)
                 self._rr_soft(cv, u(18), y0, rx, y1, u(14),
-                              fill=(self._tint(cd["fill"], 0.86) if on
-                                    else "#ffffff"),
-                              outline=(self._tint(cd["fill"], 0.2) if on
-                                       else self._tint(cd["border"], 0.5)),
-                              width=1)
+                              fill="#ffffff")
                 cy = y0 + u(18)
-                self._soft_dot(cv, u(40), cy, u(13),
-                               cd["fill"] if on else cd["track"])
                 self._gl_amb(cv, u(40), cy, name,
-                             "#ffffff" if on else cd["sub"], u(15))
+                             cd["deep"] if on else cd["sub"], u(17))
                 cv.create_text(u(62), cy, anchor="w", text=name,
                                font=self._uf(10, True),
-                               fill=cd["text"] if on else cd["sub"])
+                               fill=cd["text"])
                 # 켬/끔 알약 스위치
                 sx = rx - u(44)
-                self._rr_soft(cv, sx, cy - u(8), sx + u(32), cy + u(8), u(8),
-                              fill=cd["fill"] if on else cd["track"],
-                              outline="", width=0)
-                self._soft_dot(cv, sx + (u(24) if on else u(8)), cy, u(6),
-                               "#ffffff")
+                self._rr_soft(cv, sx, cy - u(9.5), sx + u(33), cy + u(9.5), u(9.5),
+                              fill=cd["deep"] if on
+                              else self._mix(cd["track"], cd["sub"], .18))
+                self._soft_dot(cv, sx + (u(23.5) if on else u(9.5)), cy, u(7),
+                               _dk_keep("#1c1c1d") if (on and self._dark) else "#ffffff")
                 hit(sx - u(4), cy - u(12), sx + u(36), cy + u(12),
                     "amb_toggle", name)
                 # 볼륨 — 오른쪽 끝을 숫자 앞에서 끊는다 (제보: 글자와 맞닿음)
@@ -37780,12 +38542,11 @@ class Mascot:
                 kx = tx0 + (tx1 - tx0) * (v9 - 5) / 95.0
                 if on and kx > tx0 + u(4):
                     self._rr_soft(cv, tx0, gy - u(3), kx, gy + u(3), u(3),
-                                  fill=self._tint(cd["fill"], 0.35),
-                                  outline="", width=0)
-                self._soft_dot(cv, kx, gy, u(6), "#ffffff",
+                                  fill=cd["fill"])
+                self._soft_dot(cv, kx, gy, u(7), "#ffffff",
                                outline=(cd["fill"] if on
                                         else self._tint(cd["sub"], 0.4)),
-                               width=1.5)
+                               width=2)
                 cv.create_text(rx - u(28), gy, anchor="w", text=str(v9),
                                font=self._uf(8, True), fill=cd["sub"])
                 hit(tx0 - u(8), gy - u(11), tx1 + u(8), gy + u(11),
@@ -37793,25 +38554,27 @@ class Mascot:
                 st["ax"] = (tx0, tx1)
             clip(g)
             scrollbar(g)
+            self._gtext(cv, u(21), u(62), anchor="w",
+                           text="여러 개를 겹쳐 틀 수 있어요",
+                           font=self._uf(9, True), fill=cd["sub"])
             hy9 = g["list"] + g["rowh"] * min(g["vis"], len(names)) + u(8)
             self._gtext(cv, W / 2.0, hy9,
                            text="%d가지 · 휠로 내려 더 봐요" % len(names),
-                           font=self._uf(8, True), fill=cd["sub"])
+                           font=self._uf(9, True), fill=cd["sub"])
             sy = g["sep"]
-            cv.create_line(u(18), sy, W - u(18), sy, fill=line)
             ay = H - u(30)
             n_on = len(mixv)
             self._soft_dot(cv, u(30), ay, u(4),
                            cd["fill"] if n_on else cd["sub"])
             txt = ("켜진 소리 %d개 · %s" % (n_on, " + ".join(list(mixv)[:2]))
                    if n_on else "켜진 소리가 없어요")
-            self._gtext(cv, u(40), ay, anchor="w", text=txt[:32],
-                           font=self._uf(8, True),
+            self._gtext(cv, u(40), ay, anchor="w", text=txt[:26],
+                           font=self._uf(9, True),
                            fill=cd["text"] if n_on else cd["sub"])
-            self._rr_soft(cv, W - u(90), ay - u(11), W - u(18), ay + u(11),
-                          u(11), fill=cd["track"], outline="", width=0)
+            self._rr_soft(cv, W - u(90), ay - u(14), W - u(18), ay + u(14),
+                          u(9), fill="#ffffff")
             cv.create_text(W - u(54), ay, text="모두 끄기",
-                           font=self._uf(8, True), fill=cd["sub"])
+                           font=self._uf(9, True), fill=cd["text"])
             hit(W - u(90), ay - u(11), W - u(18), ay + u(11), "amb_off")
             self._amb_btn_off = (W - u(90), ay - u(11), W - u(18), ay + u(11))
 
@@ -38098,7 +38861,7 @@ class Mascot:
                 return
 
         def set_vol(x):
-            v9 = max(0, min(100, vol_at(x, u(52), W - u(52))))
+            v9 = max(0, min(100, vol_at(x, *(st.get("volx") or (u(52), W - u(52))))))
             if int(self.us.get("yt_volume", 55)) != v9:
                 self.us["yt_volume"] = v9
                 self._yt_send(c="vol", v=v9)
@@ -38361,7 +39124,6 @@ class Mascot:
         cv.bind("<Button-3>", lambda e: self._safe("bgm_rclick", on_rclick, e))
         cv.bind("<B1-Motion>", lambda e: self._safe("bgm_drag", on_drag, e))
         cv.bind("<ButtonRelease-1>", on_up)
-        cv.bind("<Motion>", lambda e: self._safe("bgm_hover", on_hover, e))
         if not bare:
             # 맥 — OS 가 창틀을 끌어 준다. 크기가 **실제로** 바뀐 때만 다시
             # 그린다 (창을 옮기는 동안에도 <Configure> 가 초당 수십 번 온다).
@@ -38384,7 +39146,11 @@ class Mascot:
 
             win.bind("<Configure>",
                      lambda e: self._safe("bgm_cfg", on_cfg, e), add="+")
-        cv.bind("<Leave>", lambda _e: self._safe("bgm_leave", hov_set, None))
+        cv.bind("<Motion>", lambda e: self._safe("bgm_hover", on_hover, e))
+        cv.bind("<Leave>", lambda _e: (self._safe("bgm_leave", hov_set, None),
+                                       self._tip_hide()))
+        cv.bind("<Motion>", lambda e: self._safe(
+            "tip", self._tip_track, win, e, getattr(self, "_tips9", None)), add="+")
         # 창이 화면에 올라온 뒤 자리를 한 번 더 맞춘다. **만들 때는 늦다** —
         # 그때 winfo_rootx() 는 아직 0 이라 영상이 엉뚱한 자리로 간다
         # (맥은 화면 좌표로 주기 때문 · 검사가 잡았다). 최소화를 풀 때도
@@ -39336,7 +40102,7 @@ class Mascot:
         Arial 이었다.
         """
         for n in range(14, 4, -1):
-            f = (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+            f = ui_font(n, bold)
             if self._mw(text, f) <= max_w:
                 return f
         return None
@@ -39545,7 +40311,10 @@ class Mascot:
 
         self._pet_drawn = []
         try:
-            state = self._timer_tick(now, idle) if self.timer_on else "idle"
+            # 재기는 표시와 무관하게 늘 돈다 — 카드만 숨긴다 (하독 요청
+            # 11/30). 예전에는 표시를 끄면 시간·레벨·하루 기록·06시 넘김이
+            # 통째로 멈췄다.
+            state = self._timer_tick(now, idle)
         except Exception as e:
             # 조용히 'idle' 로 물러나면 숫자가 굳은 채로 몇 날이고 간다.
             # 무엇이 터졌는지 세어 두고 방에도 실어 보낸다 (지뢰 51).
@@ -39553,30 +40322,19 @@ class Mascot:
             self._tick_why = "%s: %s" % (type(e).__name__, str(e)[:60])
             state, _ = "idle", self._log_error("timer_tick")
         # 아래는 모두 구역 격리 — 하나가 터져도 캐릭터 본체는 그려진다
+        self._wx_state = state
+        if self.cfg.get("ws_export"):
+            self._safe("ws_export", self._ws_export_tick, now)
         self._safe("greet", self._greet_tick, now, state)
         self._safe("inbox_back", self._inbox_welcome, now)
         # 업데이트 알림은 혼잣말 기능과 무관하게 누구에게나 (제보)
         self._safe("update_tell", self._update_tell, now, sleeping)
         self._safe("fun_tick", self._fun_tick, now, state, sleeping)
+        card9 = None
         if self.timer_on:
-            self._safe("timer", self._draw_timer, state, sleeping, now)
-            # 버튼 자리는 구역 밖에서 지운다. 이 구역이 꺼졌을 때 옛 자리가
-            # 남으면, 버튼이 안 보이는데도 그 자리를 누르면 음악이 켜진다.
-            self._yt_btn = None
-            self._pl_ctl = []
-            self._safe("music_btn", self._draw_music_btn)
-            self._safe("amb_btn", self._draw_amb_btn)
-            # 뽀모 시계도 이 줄에 — 자리는 구역 밖에서 지운다 (같은 이유)
-            self._pomo_badge = None
-            self._safe("pomo_top", self._draw_pomo_top, now)
-            self._sw_badge = None
-            self._safe("sw_top", self._draw_sw_top, now)
-            # 같이하기 중 — 내 각오 말풍선은 그 줄들보다 위에 (요청)
-            self._safe("my_vow", self._draw_my_vow)
-            # 점 자리도 구역 밖에서 지운다 — 이 구역이 꺼졌을 때 옛 자리가
-            # 남으면 점이 안 보이는데도 그 자리를 누르면 창이 뜬다
-            self._dot_btn = None
-            self._safe("update_dot", self._draw_update_dot)
+            card9 = self._card_fine(state, sleeping, now)
+            if card9 is None:
+                self._draw_card_zone(state, sleeping, now)
 
         # ── 몸 (+머리 없는 캐릭터는 여기서 얼굴까지) ─────────────────────
         # 여기서부터 제스처 손까지가 '캐릭터'다. 매끈 경로면 self.canvas 가
@@ -39585,6 +40343,8 @@ class Mascot:
         _sheet = self._smooth_begin()
         if _sheet is not None:
             c = self.canvas          # 낙서·슬라임·zzZ 가 쓰는 지역 변수
+            if card9 is not None:    # 카드는 캐릭터보다 아래에 깔린다
+                _sheet.im.alpha_composite(card9, (0, 0))
         # 개는 머리를 팔 위에 그려야 어깨가 안 튀어나오므로, 얼굴을 팔 뒤로 미룬다.
         head_early = bool(self.cfg.get("arms_over_head") and self.has.get("head"))
         # 몸 뒤 파츠(사가 양갈래·기뽀 날개) — 몸보다 먼저, 살아 있게 움직인다.
@@ -39752,7 +40512,7 @@ class Mascot:
                 bob = math.sin(now * 1.6 + i * 0.9) * 3
                 c.create_text(zx + dx * fs, zy + dy * fs + bob,
                               text="z" if i == 0 else "Z",
-                              font=(UI_FONT, int(size * fs), "bold"),
+                              font=ui_font(int(size * fs), True),
                               fill=color)
 
         if self.notes:                  # 음표는 머리보다 위로 떠오른다
@@ -41576,12 +42336,58 @@ class Mascot:
         "x": (("p", ((7, 7), (17, 17)), False), ("p", ((17, 7), (7, 17)), False)),
         "plus": (("p", ((12, 5), (12, 19)), False), ("p", ((5, 12), (19, 12)), False)),
         "left": (("p", ((14, 6), (8, 12), (14, 18)), False),),
+        "find": (("c", 11, 11, 6.5), ("p", ((15.8, 15.8), (20, 20)), False)),
+        "spark": (("p", ((12, 3.4), (14.2, 9.8), (20.6, 12), (14.2, 14.2), (12, 20.6),
+                         (9.8, 14.2), (3.4, 12), (9.8, 9.8)), True),),
+        "up": (("p", ((6, 14.5), (12, 8.5), (18, 14.5)), False),),
+        "down": (("p", ((6, 9.5), (12, 15.5), (18, 9.5)), False),),
         "right": (("p", ((10, 6), (16, 12), (10, 18)), False),),
         "arrow": (("p", ((5, 12), (18, 12)), False), ("p", ((13, 6), (19, 12), (13, 18)), False)),
         "check": (("p", ((5, 12.5), (10, 17.5), (19, 7)), False),),
         "play": (("f", ((8, 5), (19, 12), (8, 19))),),
         "stop": (("f", ((7, 7), (17, 7), (17, 17), (7, 17))),),
         "chat": (("r", 4, 5, 20, 17, 5), ("p", ((8, 17), (8, 21), (12.5, 17)), False)),
+        "clock": (("c", 12, 12, 8), ("p", ((12, 7.3), (12, 12), (15.4, 14)), False)),
+        "todo": (("r", 4, 4, 20, 20, 4), ("p", ((8, 12.3), (11, 15.2), (16.2, 9)), False)),
+        "note": (("p", ((9, 17.5), (9, 6), (19, 4), (19, 15.5)), False),
+                 ("c", 6.5, 17.5, 2.5), ("c", 16.5, 15.5, 2.5)),
+        "moon": (("a", 12, 12, 8.2, 20, 290), ("a", 17.6, 6.6, 6.6, 64, 206)),
+        "power": (("a", 12, 13, 7.6, -58, 238), ("p", ((12, 3.6), (12, 11.6)), False)),
+        "refresh": (("a", 12, 12.4, 7.6, -140, 178), ("p", ((5.0, 3.2), (5.0, 8.0), (9.8, 8.0)), False),
+                    ("p", ((6.2, 7.5), (5.0, 8.0)), False)),
+        "sw": (("c", 12, 13.6, 7.2), ("p", ((12, 9.4), (12, 13.6)), False),
+               ("p", ((9.6, 3), (14.4, 3)), False), ("p", ((18, 5.6), (19.4, 7)), False)),
+        "tom": (("c", 12, 14, 7), ("p", ((8.4, 5.4), (12, 7.4), (15.6, 5.4)), False),
+                ("p", ((12, 7.4), (12, 3.4)), False)),
+        "next": (("f", ((6, 6), (15, 12), (6, 18))), ("p", ((18, 6), (18, 18)), False)),
+        "prev": (("f", ((18, 6), (9, 12), (18, 18))), ("p", ((6, 6), (6, 18)), False)),
+        "pause": (("p", ((9, 6.5), (9, 17.5)), False), ("p", ((15, 6.5), (15, 17.5)), False)),
+        "vol": (("p", ((4, 9.6), (7.4, 9.6), (12, 5.6), (12, 18.4), (7.4, 14.4), (4, 14.4)), True),
+                ("a", 12.4, 12, 4, -48, 48), ("a", 12.4, 12, 7.6, -48, 48)),
+        "fire": (("p", ((12, 3), (12.8, 6.6), (16.6, 9.8), (18.4, 13.8), (17.4, 17.6), (14.4, 20.2),
+                        (9.6, 20.2), (6.6, 17.6), (5.6, 13.8), (7, 10.6), (8.6, 12.4), (9.4, 8.4)), True),),
+        "mail": (("r", 3, 5.5, 21, 18.5, 3), ("p", ((3.8, 7.4), (12, 13.4), (20.2, 7.4)), False)),
+        "game": (("r", 2.6, 7, 21.4, 17.6, 5), ("p", ((7.6, 10.2), (7.6, 14.4)), False),
+                 ("p", ((5.5, 12.3), (9.7, 12.3)), False), ("c", 15.4, 11, .5), ("c", 17.6, 13.6, .5)),
+        "heart": (("p", ((12, 20), (5, 13.4), (3.6, 9.8), (4.8, 6.4), (8, 5), (10.8, 6.2), (12, 8.2),
+                         (13.2, 6.2), (16, 5), (19.2, 6.4), (20.4, 9.8), (19, 13.4)), True),),
+        "wave": (("a", 10.8, 13.6, 6.2, 20, 200), ("p", ((5, 11.6), (5, 8.2)), False),
+                 ("p", ((8, 11.4), (8, 5.4)), False), ("p", ((11, 11.2), (11, 4.4)), False),
+                 ("p", ((14, 11.6), (14, 6)), False), ("p", ((16.7, 15.4), (19.4, 11.2)), False),
+                 ("a", 15.4, 6.6, 5, -58, 14)),
+        "poke": (("p", ((9.4, 13.6), (9.4, 5.2)), False), ("a", 11.1, 5.2, 1.7, 180, 360),
+                 ("p", ((12.8, 5.2), (12.8, 10.6), (18.2, 12), (18.8, 14), (17.2, 20), (10, 20),
+                        (5.8, 15.2), (7, 13.6), (9.4, 14.8)), False)),
+        "cheer": (("p", ((4, 10), (8, 10), (17, 5), (17, 18), (8, 13.6), (4, 13.6)), True),
+                  ("p", ((7.4, 13.8), (8.8, 18.6), (11.4, 18.6), (10.6, 15)), False),
+                  ("p", ((19.8, 9.6), (19.8, 13.4)), False)),
+        "cookie": (("c", 12, 12, 8.2), ("c", 9, 9.6, .5), ("c", 14.6, 9, .5), ("c", 9.4, 14.8, .5),
+                   ("c", 14.8, 14.4, .5)),
+        "menu": (("p", ((4.5, 7), (19.5, 7)), False), ("p", ((4.5, 12), (19.5, 12)), False),
+                 ("p", ((4.5, 17), (19.5, 17)), False)),
+        "sliders": (("p", ((4, 8), (20, 8)), False), ("p", ((4, 16), (20, 16)), False),
+                    ("c", 9, 8, 2.2), ("c", 15, 16, 2.2)),
+        "app": (("r", 3.6, 5, 20.4, 19, 3), ("p", ((3.6, 9.4), (20.4, 9.4)), False)),
         "list": (("p", ((9, 7), (20, 7)), False), ("p", ((9, 12), (20, 12)), False),
                  ("p", ((9, 17), (20, 17)), False), ("c", 5, 7, .6), ("c", 5, 12, .6),
                  ("c", 5, 17, .6)),
@@ -41638,6 +42444,14 @@ class Mascot:
                 dr.ellipse([op[1] * k - r9 - w / 2.0, op[2] * k - r9 - w / 2.0,
                             op[1] * k + r9 + w / 2.0, op[2] * k + r9 + w / 2.0],
                            outline=c, width=w)
+            elif op[0] == "a":                       # 호 (각도는 3시에서 시계 방향)
+                r9, n9 = op[3] * k, 28
+                pts = [(op[1] * k + r9 * math.cos(math.radians(op[4] + (op[5] - op[4]) * i / n9)),
+                        op[2] * k + r9 * math.sin(math.radians(op[4] + (op[5] - op[4]) * i / n9)))
+                       for i in range(n9 + 1)]
+                dr.line(pts, fill=c, width=w, joint="curve")
+                dot(*pts[0])
+                dot(*pts[-1])
             else:
                 pts = [(x * k, y * k) for x, y in op[1]]
                 dr.polygon(pts, fill=c)
@@ -41863,6 +42677,8 @@ class Mascot:
             return self._uf(size, bool(bold))
         k = 2 if bold == 2 else (1 if bold else 0)
         sz = max(7, round(size * getattr(self, "ui_k", 1.0)))
+        if not IS_MAC and str(fc[0][0]).startswith("SUIT"):
+            return ui_font(sz, bold)            # 다른 창과 같은 굵기로
         if k == 1 and not IS_MAC:
             return (fc[0][1], sz, "bold")
         return (fc[0][k], sz)
@@ -46047,6 +46863,16 @@ class Mascot:
         ev[key] = bool(on)
         self._cal_save()
 
+    def _ws_ev_label(self, eid, step):
+        """달력에서 온 줄의 이름 — 워크스페이스 기록용."""
+        ev = self._cal_raw(eid) or {}
+        name9 = str(ev.get("name") or ev.get("t") or "일정").strip()
+        sts = [x for x in (ev.get("steps") or []) if isinstance(x, dict)
+               and str(x.get("t") or "").strip()]
+        if step is not None and 0 <= step < len(sts):
+            return "%s · %s" % (name9, str(sts[step].get("t")).strip())
+        return name9
+
     def _cal_pin_done(self, eid, step):
         """말풍선에서 '완료'를 눌렀다 — 그 단계를 끝낸 것으로 (step -1 이면 일정째)."""
         ev = self._cal_raw(eid)
@@ -49863,1011 +50689,828 @@ class Mascot:
                                  anchor="nw")
 
     # ── 환경설정 창 ──────────────────────────────────────────────────────
-    def open_settings(self):
-        """캔버스로 직접 그린 설정 창 — 그룹 카드 · 토글 · 스테퍼 · 목록."""
-        if self._settings_win is not None and self._settings_win.winfo_exists():
-            self._settings_win.lift()
-            return
-        self._settings_open = None       # 항상 접힌 상태로 열린다
-        self._fb_msg = ""
-        try:                             # 지난번에 끌어 정한 창 높이
-            self._set_h = int(self.us.get("settings_h", 0) or 0)
-        except (TypeError, ValueError):
-            self._set_h = 0
-        self._set_job = None             # 크기 변경을 모았다 그리는 예약
-        p = self.us.get("settings_pos")   # 지난번에 옮겨 둔 창 자리
-        self._set_pos = (tuple(p) if isinstance(p, (list, tuple)) and len(p) == 2
-                         else None)
+    # 환경설정의 갈래 — (열쇠, 이름, 아이콘)
+    SET_TABS = (("timer", "타이머", "l_clock"), ("sound", "소리", "l_vol"),
+                ("look", "꾸미기", "l_pen"), ("home", "홈·친구", "l_home"),
+                ("music", "플레이리스트", "l_note"), ("act", "동작", "l_spark"),
+                ("app", "프로그램", "l_gear"))
+    # 껐다 켜야 바뀌는 것들 (가장자리 방식은 열쇠가 따로라 _smooth_key 를 더한다)
+    SET_RESTART = ("scale_pct", "font_pct", "skin", "theme", "show_timer", "shadow")
+
+    def _box_tone(self):
+        """흰 카드 안의 조작 칸 바탕 — 유리에서는 창 바탕색이 곧 투명이라 따로 준다."""
         cd = self.card
-        PANEL, SOFT, LINE = cd["panel"], cd["soft"], cd["line"]
-        W, PAD, ROW, IN = (self._ui(372), self._ui(20),
-                           self._ui(40), self._ui(18))
-        FONT = UI_FONT
-        FS = lambda n: max(7, round(n * self.ui_k))   # 설정 창 글꼴
+        return self._mix("#ffffff", cd["track"], 0.55) if self._glass else cd["panel"]
+
+    def open_settings(self, tab=None):
+        """환경설정 — 왼쪽은 갈래, 오른쪽은 그 갈래의 항목들 (새 디자인 · 요청).
+
+        **바꾸면 그 자리에서 적용된다.** 저장 단추는 없다. 껐다 켜야 하는 것
+        (SET_RESTART)만 아래 띠에 모아 두었다가 '다시 켜기'를 누르면 적용한다 —
+        그 전에는 self.us 에 안 넣는다(그리는 코드가 반쯤 바뀐 값을 읽는다).
+        """
+        if self._settings_win is not None and self._settings_win.winfo_exists():
+            try:
+                self._settings_win.deiconify()
+            except Exception:
+                pass
+            self._settings_win.lift()
+            if tab:
+                self._safe("set_tab", self._set_goto, tab)
+            return
+        self._settings_open = None       # 펼친 목록은 항상 접힌 채로 연다
+        self._fb_msg = ""
+        cd = self.card
+        k = float(self.ui_k)
+
+        def U(v):
+            return v * k
+
+        def F(px, bold=1):
+            return self._room_px(px, k, bold)
+        W, HEAD = int(U(640)), int(U(62))
+        CX, CW = int(U(176)), int(U(446))     # 오른쪽 칸의 자리와 폭
+        IN = U(18)
+        XR = CW - IN
+        BOX = self._box_tone()                # 조작 칸의 바탕
+        us = self.us
+        pend = {}                             # 다시 켜야 적용되는 것들
+        restart = set(self.SET_RESTART) | {self._smooth_key}
         win = tk.Toplevel(self.root)
         self._keep_front(win, focus=False)
         self._settings_win = win
         win.title(f"{self.cfg.get('name', self.char)} 설정")
-        # 불투명도 슬라이더는 끌 때 바로 보여 준다 — 저장 없이 닫으면 되돌린다
-        win.bind("<Destroy>", lambda e: (self._safe("glass_retint", self._glass_retint)
-                                         if e.widget is win else None), add="+")
         win.attributes("-topmost", True)
-        # 세로만 늘렸다 줄였다 — 가로는 안쪽 그림이 이 폭에 맞춰 그려져 있다.
-        # 창 끝을 끌어 줄이면 그만큼 스크롤로 넘어간다.
+        # 세로만 늘렸다 줄인다 — 가로는 안쪽 그림이 이 폭에 맞춰 그려져 있다
         win.resizable(False, True)
-        win.configure(bg=PANEL)
+        win.configure(bg=cd["panel"])
+        win.minsize(W, int(U(420)))
+        cv0 = tk.Canvas(win, width=W, height=100, bg=cd["panel"], highlightthickness=0,
+                        bd=0)
+        cv0.pack(fill="both", expand=True)
+        cv = tk.Canvas(win, width=CW, height=100, bg=cd["panel"], highlightthickness=0,
+                       bd=0, yscrollincrement=max(1, int(U(6))))
+        st = {"tab": tab if tab in [t[0] for t in self.SET_TABS] else
+              (getattr(self, "_set_tab", None) or "timer"),
+              "h": 0, "job": None, "dirty": set(), "slide": None, "find": ""}
+        hits, sliders, top_hits, rows_y = [], [], [], {}
+        self._set_ui = {"cv": cv, "top": cv0, "hits": hits, "sliders": sliders,
+                        "top_hits": top_hits, "rows": rows_y, "pend": pend, "st": st}
 
-        st = dict(self.us)
-        st["show_timer"] = bool(self.timer_on)
-        if st.get("sound_pack") not in self.sound_packs and self.sound_packs:
-            st["sound_pack"] = self.sound_packs[0]
+        # ── 값 읽고 쓰기 ──
+        def get(key, dv=None):
+            if key == "show_timer" and key not in pend:
+                return bool(self.timer_on)
+            v = pend.get(key, us.get(key, dv))
+            return DEFAULT_SETTINGS.get(key, dv) if v is None else v
 
-        # 내용이 길어지면 화면 밖으로 나가므로, 위쪽은 스크롤되는 칸으로 두고
-        # 저장 버튼은 아래 띠에 따로 붙여 늘 보이게 한다.
-        # 위 띠 — 다른 창과 같은 – □ × 창틀 (OS 표시줄 대신). 잡아 옮기는
-        # 띠이자 위 가장자리를 잡아 늘이는 자리다.
-        STRIP = self._ui(30)
-        strip = tk.Canvas(win, width=W, height=STRIP, bg=PANEL,
-                          highlightthickness=0, bd=0)
-        strip.pack(side="top", fill="x")
-        top = tk.Frame(win, bg=PANEL)
-        top.pack()
-        cv = tk.Canvas(top, width=W, height=640, bg=PANEL, highlightthickness=0)
-        cv.pack(side="left")
-        vbar = tk.Scrollbar(top, orient="vertical", command=cv.yview)
-        cv.config(yscrollcommand=vbar.set, yscrollincrement=self._ui(6))
-        bar = tk.Canvas(win, width=W, height=1, bg=PANEL, highlightthickness=0)
-        bar.pack()
-        # 창틀은 창을 화면에 올리기 전에 뗀다 (지뢰 193). 세로만 늘인다 —
-        # 안쪽 그림이 이 폭에 맞춰 그려져 있다.
-        self._chrome_setup(win, cv, band=lambda: 0, on_close=win.destroy)
+        def put(key, v):
+            if key in restart:
+                now = bool(self.timer_on) if key == "show_timer" else us.get(key)
+                if v == now or (key == "theme" and str(v) == str(now or "기본")):
+                    pend.pop(key, None)
+                else:
+                    pend[key] = v
+                return
+            us[key] = v
+            st["dirty"].add(key)
+            if key == "glass_alpha":
+                self._safe("glass_retint", self._glass_retint, v)
+            elif key == "card_gap":
+                self._safe("card_gap", self._relayout_card)
+            if st["job"] is None:
+                st["job"] = self.root.after(250, commit)
+
+        def commit():
+            """모아 둔 변경을 저장하고, 그 값이 필요한 곳에 알린다."""
+            st["job"] = None
+            keys, st["dirty"] = st["dirty"], set()
+            if keys:
+                self._safe("set_apply", self._set_apply, keys)
+        self._set_ui["commit"] = commit
+
+        # ── 글 넣는 칸들 (부모는 반드시 캔버스 · 지뢰 22) ──
+        def text_box(kind, val, lines=1):
+            opt = dict(font=F(13.5), relief="flat", bg=BOX, fg=cd["text"],
+                       insertbackground=cd["deep"], highlightthickness=0, borderwidth=0)
+            if lines == 1:
+                w9 = tk.Entry(cv, **opt)
+                w9.insert(0, val)
+            else:
+                w9 = tk.Text(cv, wrap="word", height=lines, **opt)
+                w9.insert("1.0", val)
+            w9.bind("<MouseWheel>", lambda e: (on_wheel(e), "break")[1])
+            return w9
+        apps_box = text_box("apps", str(us.get("work_apps") or ""), 4)
+        nick_box = text_box("nick", str(us.get("room_nick") or ""))
+        fb_box = text_box("fb", "", 4) if self._fb_url() else None
+
+        def flush(_e=None):
+            """글 칸의 내용을 거둔다 — 칸을 떠날 때와 창을 닫을 때."""
+            try:
+                apps = " ".join(apps_box.get("1.0", "end").split())
+                nick = nick_box.get().strip()[:14]
+            except Exception:
+                return
+            if apps != str(us.get("work_apps") or ""):
+                put("work_apps", apps)
+            if nick != str(us.get("room_nick") or ""):
+                put("room_nick", nick)
+        for w9 in (apps_box, nick_box):
+            w9.bind("<FocusOut>", flush, add="+")
+        nick_box.bind("<Return>", flush)
+
+        def shut():
+            flush()
+            if st["job"] is not None:
+                try:
+                    self.root.after_cancel(st["job"])
+                except Exception:
+                    pass
+            commit()
+            self._save_settings()
+            win.destroy()
+        self._set_ui["shut"] = shut
+        win.protocol("WM_DELETE_WINDOW", shut)
+        self._chrome_setup(win, cv0, band=lambda: HEAD, on_close=shut)
         if getattr(win, "_chrome", None):
             win._chrome["vonly"] = True
 
-            def strip_draw(_e=None):
-                strip.delete("all")
-                self._chrome_draw(win, strip, strip.winfo_width() - self._ui(20),
-                                  STRIP / 2.0 + self._ui(1), dir=-1,
-                                  r=self._ui(6.5))
-            strip.bind("<Configure>", strip_draw)
-            strip.bind("<Button-1>", lambda e: self._safe(
-                "set_strip", lambda: (self._chrome_press(win, e)
-                                      or self._chrome_press_band(win, e))))
-            strip.bind("<B1-Motion>", lambda e: self._chrome_drag(win, e))
-            strip.bind("<ButtonRelease-1>", lambda _e: self._chrome_release(win))
-            strip.bind("<Motion>", lambda e: self._chrome_motion(win, e))
-            # 아래 띠의 아래 가장자리 — 좌표가 띠 기준이라 직접 잰다
-            E9 = self.CHROME_EDGE
+        # ── 그리기 도구 ──
+        def fit(text, px, bold, room, mn=9):
+            t = str(text)
+            while px > mn and self._mw(t, F(px, bold)) > room:
+                px -= 0.5
+            f = F(px, bold)
+            while len(t) > 1 and self._mw(t, f) > room:
+                t = t[:-2] + "…"
+            return t, f
 
-            def bar_edge(e):
-                return e.y >= bar.winfo_height() - E9
-
-            def bar_motion(e):
-                try:
-                    bar.configure(cursor="sb_v_double_arrow" if bar_edge(e) else "")
-                except Exception:
-                    pass
-            bar.bind("<Motion>", bar_motion)
-            bar.bind("<B1-Motion>", lambda e: self._chrome_drag(win, e))
-            bar.bind("<ButtonRelease-1>", lambda _e: self._chrome_release(win))
-        # 이 입력칸들의 부모는 반드시 캔버스여야 한다. 창의 자식으로 두면
-        # 캔버스가 잘라내지 못해, 스크롤하거나 창을 줄였을 때 칸이 캔버스
-        # 밖으로 삐져나와 아래 저장 버튼을 덮어 버린다.
-        apps_var = tk.StringVar(value=str(st.get("work_apps", "")))
-        apps_entry = tk.Entry(cv, textvariable=apps_var, font=(FONT, FS(8)),
-                              relief="flat", bg="#ffffff", fg=cd["text"],
-                              highlightthickness=0, borderwidth=0)
-        nick_var = tk.StringVar(value=str(st.get("room_nick", "")))
-        nick_entry = tk.Entry(cv, textvariable=nick_var, font=(FONT, FS(8)),
-                              relief="flat", bg="#ffffff", fg=cd["text"],
-                              highlightthickness=0, borderwidth=0)
-        msg_var = tk.StringVar(value=self._room_msg())
-        msg_entry = tk.Entry(cv, textvariable=msg_var, font=(FONT, FS(8)),
-                             relief="flat", bg="#ffffff", fg=cd["text"],
-                             highlightthickness=0, borderwidth=0)
-        code_var = tk.StringVar(value=str(st.get("room_code", "")))
-        code_entry = tk.Entry(cv, textvariable=code_var, font=(FONT, FS(8)),
-                              relief="flat", bg="#ffffff", fg=cd["text"],
-                              highlightthickness=0, borderwidth=0)
-        fb_on = bool(self._fb_url())
-        fb_text = None
-        if fb_on:
-            fb_text = tk.Text(cv, font=(FONT, FS(8)), relief="flat",
-                              bg="#ffffff", fg=cd["text"], wrap="word",
-                              highlightthickness=0, borderwidth=0)
-        hits, sliders, bar_hits = [], [], []
-        RX = W - PAD - IN            # 오른쪽 컨트롤 기준선
-        LX = PAD + IN                # 왼쪽 라벨 기준선
-
-        def rrect(x0, y0, x1, y1, r, on=None, **kw):
-            if (x1 - x0) >= 4 and (y1 - y0) >= 4:
-                # 유리 — 판에 진짜 알파로 (카드가 Tk 도형이면 그 위 글자의
-                # 반투명 가장자리가 구멍 밖에서 잘려 굵게 깨져 보인다 · 제보)
-                try:
-                    return self._rr_soft(on or cv, x0, y0, x1, y1, r,
-                                         fill=kw.get("fill", ""),
-                                         outline=kw.get("outline", ""),
-                                         width=kw.get("width", 1),
-                                         tags=kw.get("tags", ""))
-                except Exception:
-                    pass
-            pts = [x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1,
-                   x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0]
-            return (on or cv).create_polygon(pts, smooth=True, **kw)
-
-        def header(y):
-            """캐릭터 귀 + 이름 헤더."""
-            hx0, hx1 = PAD, W - PAD
-            deco = cd.get("deco")
-            if deco == "fox":                   # 패왕: 여우 귀
-                base = cd["fill"]
-                outer = self._tint(base, 0.30)
-                line2 = self._shade(base, 0.15)
-                inner = self._tint(base, 0.10)
-                for sign, ex in ((-1, hx0 + 30), (1, hx1 - 30)):
-                    self._poly_soft(cv, 
-                        ex - 15 * sign, y + 6, ex + 2 * sign, y - 24,
-                        ex + 15 * sign, y + 3,
-                        fill=outer, outline=line2, width=2)
-                    self._poly_soft(cv, 
-                        ex - 7 * sign, y + 2, ex + 2 * sign, y - 15,
-                        ex + 9 * sign, y + 1, fill=inner, outline="")
-            elif deco == "mouse":               # 성실이: 생쥐 귀
-                for ex in (hx0 + 30, hx1 - 30):
-                    self._oval(cv, ex - 15, y - 18, ex + 15, y + 12,
-                                           fill="#9a9a9a", outline="#6f6f6f",
-                                           width=2)
-                    self._oval(cv, ex - 8, y - 11, ex + 8, y + 5,
-                                           fill="#e8c4c4", outline="")
-            elif deco == "scarf":               # 퀸시: 귀 대신 목도리 띠
-                rrect(hx0 + 20, y - 6, hx1 - 20, y + 22, 10,
-                      fill=cd["border"], outline="")
-                span = (hx1 - hx0 - 96) / 4
-                for i in range(5):
-                    sx = hx0 + 56 + i * span
-                    self._line_soft(cv, sx, y - 3, sx - 9, y + 20,
-                                   fill="#dfe5f0", width=4)
-                rrect(hx0, y + 10, hx1, y + 62, 18, fill=SOFT,
-                      outline=cd["border"], width=2)
-                cv.create_text(W / 2, y + 36,
-                               text=f"{self.cfg.get('name', self.char)} 설정",
-                               font=(FONT, FS(12), "bold"), fill=cd["text"])
-                return y + 78
-            # 캐릭터마다 제 데코를 쓴다 — 판다귀가 아닌 캐릭터에 검은 귀가
-            # 얹혀 있었다 (햄북이 제보). 타이머 카드의 _draw_deco 와 맞춘다.
-            mx = (hx0 + hx1) / 2
-            # 여기서부터가 **두 번째** 조건문이다. 위에서 이미 그린 것들도
-            # 그냥 두면 이 갈래의 else 에 걸려 기본 검은 귀가 덧그려진다 —
-            # 패왕의 여우 귀 위에 판다 귀가 얹혀 있던 것이 이것이었다.
-            if deco in ("fox", "mouse", "scarf"):
-                pass                           # 위에서 그렸다
-            elif deco == "burger":             # 햄북이: 미니 햄버거
-                self._arc_soft(cv, mx - 26, y - 12, mx + 26, y + 26, start=0,
-                              extent=180, style="pieslice",
-                              fill="#ecbf6b", outline="#a8763e", width=2)
-                for dx2 in (-11, 0, 11):
-                    self._oval(cv, mx + dx2 - 2, y - 4 + abs(dx2) // 5,
-                                   mx + dx2 + 2, y - 1 + abs(dx2) // 5,
-                                   fill="#fdf3d9", outline="")
-                for i2 in range(6):
-                    lx = mx - 22 + i2 * 9
-                    self._oval(cv, lx - 4, y + 3, lx + 4, y + 11,
-                                   fill="#7cb956", outline="#578a35")
-                cv.create_rectangle(mx - 21, y + 8, mx + 21, y + 14,
-                                    fill="#8a5a34", outline="#6d4426")
-            elif deco == "sushi":              # 연어: 연어 초밥
-                self._oval(cv, mx - 24, y + 2, mx + 24, y + 24,
-                               fill="#fdfdf6", outline="#d8d0bf", width=2)
-                self._oval(cv, mx - 27, y - 9, mx + 27, y + 11,
-                               fill="#ef9d76", outline="#c96f4e", width=2)
-                # 연어살 무늬는 사선으로 흐른다. 가로로 누운 호로 그렸더니
-                # 바게트처럼 보인다는 제보가 있었다. 가장자리 줄은 짧게 해
-                # 타원 밖으로 삐져나가지 않게 한다.
-                for dx2, half in ((-17, 4), (-6, 7), (5, 7), (16, 4)):
-                    sx2 = mx + dx2
-                    self._line_soft(cv, sx2 - 4, y + half, sx2 + 4, y - half,
-                                   fill="#f8cfb6", width=2,
-                                   capstyle="round")
-            elif deco == "cone":               # 빙: 콘 아이스크림
-                self._poly_soft(cv, mx - 14, y + 2, mx + 14, y + 2, mx, y + 24,
-                                  fill="#e9c48f", outline="#6b5236", width=2)
-                self._oval(cv, mx - 16, y - 18, mx + 16, y + 6,
-                           fill="#fff4c8", outline="#6b5236", width=2)
-                self._oval(cv, mx - 7, y - 13, mx - 2, y - 8,
-                           fill="#ffffff", outline="")
-            elif deco == "ice":                # 깅규: 각얼음
-                self._poly_soft(cv, mx - 16, y + 2, mx - 5, y - 9,
-                                  mx + 18, y - 9, mx + 7, y + 2,
-                                  fill="#dcf2fd", outline="#3f5560", width=2)
-                self._poly_soft(cv, mx - 16, y + 2, mx + 7, y + 2,
-                                  mx + 7, y + 24, mx - 16, y + 24,
-                                  fill="#a9ddf8", outline="#3f5560", width=2)
-                self._poly_soft(cv, mx + 7, y + 2, mx + 18, y - 9,
-                                  mx + 18, y + 13, mx + 7, y + 24,
-                                  fill="#86c8ee", outline="#3f5560", width=2)
-            elif deco == "heart":              # 하독: 파란 하트
-                img2 = self._soft_heart(42, "#3f6fd6")
-                if img2 is not None:
-                    cv.create_image(mx - img2.width() / 2, y - 9,
-                                    image=img2, anchor="nw")
-            elif deco == "tangerine":          # 레냥: 귤 한 알
-                self._oval(cv, mx - 19, y - 8, mx + 19, y + 24,
-                               fill="#f5a623", outline="#c97c12", width=2)
-                self._oval(cv, mx - 11, y - 2, mx - 2, y + 5,
-                               fill="#fbc96d", width=0)
-                self._poly_soft(cv, mx, y - 6, mx + 12, y - 15, mx + 19, y - 7,
-                                  mx + 7, y - 1, smooth=True,
-                                  fill="#7cb14e", outline="#5b8a35",
-                                  width=1)
-            elif deco == "frog":               # 프고: 개구리 눈
-                for ex2 in (mx - 24, mx + 24):
-                    self._oval(cv, ex2 - 15, y - 8, ex2 + 15, y + 16,
-                                   fill="#69a63c", outline="#49781f", width=2)
-                    self._oval(cv, ex2 - 9, y - 4, ex2 + 9, y + 12,
-                                   fill="#ffffff", outline="#49781f", width=2)
-                    self._oval(cv, ex2 - 3, y + 1, ex2 + 3, y + 8,
-                                   fill="#20261c", outline="")
-            elif deco == "sprout":             # 기뽀: 새싹
-                self._line_soft(cv, mx, y + 18, mx, y - 2, fill="#4c8a3f", width=3)
-                for sign in (-1, 1):
-                    self._poly_soft(cv, mx, y - 1, mx + 9 * sign, y - 12,
-                                      mx + 16 * sign, y - 3,
-                                      mx + 7 * sign, y + 4, smooth=True,
-                                      fill="#6db54e", outline="#4c8a3f",
-                                      width=1)
-            elif deco == "ribbon":             # 사가: 리본
-                for sign in (-1, 1):
-                    self._poly_soft(cv, mx, y + 5, mx + 18 * sign, y - 9,
-                                      mx + 20 * sign, y + 6,
-                                      mx + 15 * sign, y + 11, smooth=True,
-                                      fill="#f9b6d2", outline="#e07aa8",
-                                      width=2)
-                self._oval(cv, mx - 5, y, mx + 5, y + 10, fill="#f9b6d2",
-                               outline="#e07aa8", width=2)
-            elif deco == "dog":                # 개: 늘어진 강아지 귀
-                for ex2 in (hx0 + 30, hx1 - 30):
-                    self._oval(cv, ex2 - 14, y - 8, ex2 + 10, y + 30,
-                                   fill="#2b2b2b", outline="")
-                    self._oval(cv, ex2 - 8, y, ex2 + 2, y + 18,
-                                   fill="#4a4a4a", outline="")
-            else:
-                ec = {"cat": "#f5bdd2", "rose": "#f5bdd2"}.get(deco, "#2b2b2b")
-                for ex in (hx0 + 34, hx1 - 34):
-                    if deco == "cat":
-                        self._poly_soft(cv, ex - 13, y + 18, ex + 2, y - 8,
-                                          ex + 13, y + 17,
-                                          fill=ec, outline=cd["border"],
-                                          width=2)
-                    else:
-                        self._oval(cv, ex - 13, y - 8, ex + 13, y + 18,
-                                       fill=ec, outline="")
-            rrect(hx0, y + 10, hx1, y + 62, 18, fill=SOFT,
-                  outline=cd["border"], width=2)
-            cv.create_text(W / 2, y + 36, text=f"{self.cfg.get('name', self.char)} 설정",
-                           font=(FONT, FS(12), "bold"), fill=cd["text"])
-            return y + 78
-
-        def group(y, title, rows):
-            """제목 + 흰 카드 안에 행들을 균등 배치.
-
-            제목은 한눈에 어느 묶음인지 보이게 크게 (요청 — 위 항목 줄 대신).
-            """
-            self._oval(cv, PAD + 3, y - 5, PAD + 13, y + 5,
-                           fill=cd["fill"], outline="")
-            self._gtext(cv, PAD + 21, y, anchor="w", text=title,
-                           font=(FONT, FS(12), "bold"), fill=cd["fill"])
-            y += 22
-            # 행을 먼저 그리고 흰 카드를 뒤로 내린다. 펼친 목록이 있으면 높이가
-            # 달라지는데, 카드를 먼저 그리려면 높이를 미리 알아야 해서다.
-            ry = y + 7 + ROW / 2
-            extra = 0
-            for fn in rows:
-                e = fn(ry) or 0
-                ry += ROW + e
-                extra += e
-            h = ROW * len(rows) + 14 + extra
-            bg = rrect(PAD, y, W - PAD, y + h, 16, fill="#ffffff",
-                       outline=LINE, width=1)
-            cv.tag_lower(bg)
-            return y + h + 20
-
-        def label(y, text):
-            cv.create_text(LX, y, anchor="w", text=text,
-                           font=(FONT, FS(9)), fill=cd["text"])
-
-        def pill(x1, y, text, fn, strong=False):
-            """오른쪽 끝을 x1에 맞춘 작은 알약 버튼. 왼쪽 x를 돌려준다."""
-            pw = text_w(text, (FONT, FS(8))) + self._ui(20)
-            x0 = x1 - pw
-            rrect(x0, y - 12, x1, y + 12, 12,
-                  fill=cd["fill"] if strong else SOFT,
-                  outline="" if strong else cd["border"],
-                  width=1 if not strong else 0)
-            cv.create_text((x0 + x1) / 2, y, text=text,
-                           font=(FONT, FS(8), "bold") if strong else (FONT, FS(8)),
-                           fill="#ffffff" if strong else cd["text"])
-            hits.append((x0, y - 12, x1, y + 12, fn))
+        def pill(x1, y, text, fn, strong=False, h=34):
+            """오른쪽 끝을 x1 에 맞춘 단추. 왼쪽 x 를 돌려준다."""
+            f = F(13, 2 if strong else 1)
+            x0 = x1 - self._mw(text, f) - U(26)
+            self._rr_soft(cv, x0, y - U(h / 2.0), x1, y + U(h / 2.0), U(10),
+                          fill=cd["fill"] if strong else cd["soft"])
+            cv.create_text((x0 + x1) / 2, y, text=text, font=f,
+                           fill=cd["on"] if strong else cd["text"])
+            hits.append((x0, y - U(h / 2.0), x1, y + U(h / 2.0), fn))
             return x0
 
-        def caret(bx0, bx1, y, opened, text, key, on_open=None):
-            """펼침 상자 — 목록 고르기와 같은 모양. 눌리면 접었다 폈다."""
-            rrect(bx0, y - 14, bx1, y + 14, 14, fill=SOFT,
-                  outline=cd["border"], width=1)
-            nm, nf = fit_text(text, 8, (bx1 - 26) - (bx0 + 12), 6)
-            cv.create_text(bx0 + 12, y, anchor="w", text=nm, font=nf,
-                           fill=cd["text"])
-            ax, dy = bx1 - 15, (-3 if opened else 3)
-            cv.create_line(ax - 5, y - dy, ax, y + dy, ax + 5, y - dy,
-                           width=2, capstyle="round", joinstyle="round",
-                           fill=cd["fill"])
+        def ctl_step(r, y):
+            key, lo, hi, stp, fmt = r["key"], r["lo"], r["hi"], r["step"], r["fmt"]
+            x0, val = XR - U(134), float(get(key, lo))
+            self._rr_soft(cv, x0, y - U(19), XR, y + U(19), U(11), fill=BOX)
+            for sign, cx, ic in ((-1, x0 + U(19), "l_minus"), (1, XR - U(19), "l_plus")):
+                ok = val > lo if sign < 0 else val < hi
+                self._bd_ic(cv, ic, cx, y, U(16), cd["text"] if ok else "#c4bac6")
+
+                def bump(s=sign):
+                    v = max(lo, min(hi, round(float(get(key, lo)) + s * stp, 2)))
+                    put(key, type(DEFAULT_SETTINGS.get(key, 0.0))(v))
+                hits.append((cx - U(19), y - U(19), cx + U(19), y + U(19), bump))
+            t, f = fit(fmt(val), 14, 2, U(66), 10)
+            cv.create_text((x0 + XR) / 2, y, text=t, font=f, fill=cd["text"])
+            return 0
+
+        def ctl_slide(r, y):
+            key, lo, hi = r["key"], r["lo"], r["hi"]
+            x0, x1, val = XR - U(190), XR - U(46), float(get(key, lo))
+            fr = max(0.0, min(1.0, (val - lo) / float(hi - lo)))
+            kx = x0 + (x1 - x0) * fr
+            self._rr_soft(cv, x0, y - U(3), x1, y + U(3), U(3), fill=cd["track"])
+            if kx - x0 > U(6):
+                self._rr_soft(cv, x0, y - U(3), kx, y + U(3), U(3), fill=cd["fill"])
+            self._soft_dot(cv, kx, y, U(9), "#ffffff", outline=cd["fill"], width=U(2.5))
+            cv.create_text(XR, y, anchor="e", text="%g%s" % (val, r["suf"]),
+                           font=F(14, 2), fill=cd["text"])
+            sliders.append((x0, x1, y, key, lo, hi))
+            return 0
+
+        def ctl_tog(r, y):
+            key = r["key"]
+            on = bool(get(key, False)) != r["inv"]
+            x0 = XR - U(46)
+            self._rr_soft(cv, x0, y - U(13.5), XR, y + U(13.5), U(13.5),
+                          fill=cd["deep"] if on else self._mix(cd["track"], cd["sub"], .18))
+            self._soft_dot(cv, (XR - U(13.5)) if on else (x0 + U(13.5)), y, U(10.5),
+                           _dk_keep("#1c1c1d") if (on and self._dark) else "#ffffff")
+
+            def flip():
+                if r["fn"]:
+                    r["fn"](not on)
+                else:
+                    put(key, (not on) != r["inv"])
+            hits.append((x0 - U(8), y - U(20), XR + U(8), y + U(20), flip))
+            return 0
+
+        def ctl_pick(r, y):
+            key, opts, show = r["key"], list(r["opts"]), r["show"]
+            if not opts:
+                cv.create_text(XR, y, anchor="e", text="없음", font=F(13), fill=cd["sub"])
+                return 0
+            cur = get(key, opts[0])
+            cur = cur if cur in opts else opts[0]
+            opened = self._settings_open == key
+            x0 = XR - U(170)
+            self._rr_soft(cv, x0, y - U(19), XR, y + U(19), U(11), fill=BOX)
+            t, f = fit(show(cur), 13.5, 1, U(122), 10)
+            cv.create_text(x0 + U(14), y, anchor="w", text=t, font=f, fill=cd["text"])
+            self._bd_ic(cv, "l_up" if opened else "l_down", XR - U(18), y, U(16), cd["sub"])
 
             def flip():
                 self._settings_open = None if opened else key
-                if not opened and on_open:
-                    on_open()
-            hits.append((bx0, y - 14, bx1, y + 14, flip))
-
-        def toggle(y, text, key):
-            label(y, text)
-            on = bool(st.get(key))
-            x1, x0 = RX, RX - 46
-            rrect(x0, y - 11, x1, y + 11, 11,
-                  fill=cd["fill"] if on else "#e2e0e6", outline="")
-            kx = x1 - 12 if on else x0 + 12
-            self._oval(cv, kx - 8.5, y - 8.5, kx + 8.5, y + 8.5,
-                           fill="#ffffff", outline="")
-
-            def flip(k=key):
-                st[k] = not bool(st.get(k))
-            hits.append((x0 - 6, y - 16, x1 + 6, y + 16, flip))
-
-        def stepper(y, text, key, lo, hi, step, suffix=""):
-            label(y, text)
-            val = float(st.get(key, lo))
-            for sign, cx in ((1, RX - 13), (-1, RX - 163)):
-                self._oval(cv, cx - 13, y - 13, cx + 13, y + 13,
-                               fill=SOFT, outline=cd["border"], width=1)
-                cv.create_line(cx - 5, y, cx + 5, y, width=2,
-                               capstyle="round", fill=cd["text"])
-                if sign > 0:
-                    cv.create_line(cx, y - 5, cx, y + 5, width=2,
-                                   capstyle="round", fill=cd["text"])
-
-                def bump(s=sign, k=key, lo=lo, hi=hi, stp=step):
-                    v = float(st.get(k, lo)) + s * stp
-                    st[k] = max(lo, min(hi, round(v, 2)))
-                hits.append((cx - 15, y - 15, cx + 15, y + 15, bump))
-            cv.create_text(RX - 88, y, text=f"{val:g}{suffix}",
-                           font=(FONT, FS(9), "bold"), fill=cd["text"])
-
-        def slider(y, text, key, lo, hi):
-            label(y, text)
-            val = float(st.get(key, lo))
-            sx0, sx1 = RX - 176, RX - 46
-            cv.create_line(sx0, y, sx1, y, width=6, capstyle="round", fill="#efedf1")
-            frac = (val - lo) / max(hi - lo, 1)
-            if frac > 0.01:
-                cv.create_line(sx0, y, sx0 + (sx1 - sx0) * frac, y, width=6,
-                               capstyle="round", fill=cd["fill"])
-            kx = sx0 + (sx1 - sx0) * frac
-            self._oval(cv, kx - 9, y - 9, kx + 9, y + 9, fill="#ffffff",
-                           outline=cd["fill"], width=2)
-            cv.create_text(RX, y, anchor="e", text=f"{val:g}",
-                           font=(FONT, FS(9), "bold"), fill=cd["text"])
-            sliders.append((sx0, sx1, y, key, lo, hi))
-
-        def gap_adjust_row(y):
-            """'끌어서 맞추기' — 설정을 닫고, 캐릭터를 위아래로 끌어 여백을
-            직접 맞추는 모드로 들어간다. 슬라이더 숫자로 맞추기 어려운
-            (머리 위 소품처럼) 큰 여백을 눈으로 보며 정한다."""
-            label(y, "여백 직접 조정")
-
-            def go():
-                win.destroy()      # 설정을 닫고 본체에서 끌어 맞춘다
-                self.root.after(
-                    150, lambda: self._safe("gap_adjust", self._gap_adjust_start))
-            pill(RX, y, "끌어서 맞추기", go, strong=True)
-            return 0
-
-        def err_dir_row(y):
-            label(y, "오류 기록 폴더")
-            pill(RX, y, "폴더 열기",
-                 lambda: self._safe("open_state", self._open_state_dir))
-            return 0
-
-        def chevron(cx, y, sign):
-            """sign -1이면 ‹, +1이면 › 모양."""
-            for dy in (-5, 5):
-                cv.create_line(cx - sign * 3, y + dy, cx + sign * 3, y,
-                               width=2, capstyle="round", fill=cd["fill"])
-
-        def picker(y, text, key, options):
-            label(y, text)
-            if not options:
-                cv.create_text(RX, y, anchor="e", text="(없음)",
-                               font=(FONT, FS(8)), fill=cd["sub"])
-                return
-            cur = st.get(key, options[0])
-            idx = options.index(cur) if cur in options else 0
-            bx0, bx1 = RX - 176, RX
-            rrect(bx0, y - 14, bx1, y + 14, 14, fill=SOFT,
-                  outline=cd["border"], width=1)
-            name = options[idx]
-            if len(name) > 16:
-                name = name[:15] + "…"
-            cv.create_text((bx0 + bx1) / 2, y, text=name,
-                           font=(FONT, FS(8)), fill=cd["text"])
-            for sign, cx in ((-1, bx0 + 15), (1, bx1 - 15)):
-                chevron(cx, y, sign)
-
-                def cyc(s=sign, k=key, o=options):
-                    i = (o.index(st.get(k, o[0])) if st.get(k) in o else 0)
-                    st[k] = o[(i + s) % len(o)]
-                hits.append((cx - 13, y - 14, cx + 13, y + 14, cyc))
-
-        def fit_window(*_):
-            """창이 화면 밖으로 나가 저장 버튼이 잘리지 않게 위치 보정.
-
-            한 번이라도 직접 옮긴 적이 있으면 그 자리를 지킨다 — 열 때마다
-            캐릭터 옆으로 끌려가면 옮겨 놓고 쓰는 사람이 매번 다시 옮겨야 한다.
-            """
-            if not win.winfo_exists():
-                return
-            win.update_idletasks()
-            wh, ww = win.winfo_height(), win.winfo_width()
-            sl, st_, sr, sb = self._screen_box()
-            keep = self._set_pos
-            if keep:
-                px, py = keep
-                # 모니터 구성이 바뀌어 화면 밖이면 그 자리는 버린다
-                if not (-8000 < px < 16000 and -8000 < py < 16000):
-                    keep = None
-            if not keep:
-                return self._place_near(win, 70, 30)
-            win.geometry(f"+{int(px)}+{int(py)}")
-
-        def text_w(t, font):
-            tid = cv.create_text(-4000, -4000, text=t, font=font, anchor="w")
-            x0, _, x1, _ = cv.bbox(tid)
-            cv.delete(tid)
-            return x1 - x0
-
-        def fit_text(t, size, room, min_size):
-            """상자 안에 들어가는 (글자, 글꼴). 줄여도 넘치면 끝을 잘라 …로."""
-            t = str(t)
-            n = size
-            while n > min_size and text_w(t, (FONT, FS(n))) > room:
-                n -= 1
-            font = (FONT, FS(n))
-            if text_w(t, font) <= room:
-                return t, font
-            while len(t) > 1 and text_w(t + "…", font) > room:
-                t = t[:-1]
-            return t + "…", font
-
-        def open_picker(y, text, key, options):
-            """눌러서 펼치는 목록 — 좌우로 넘기지 않고 전부 보여 준다.
-
-            늘어난 높이를 돌려주면 group이 흰 카드를 그만큼 늘려 준다.
-            """
-            label(y, text)
-            if not options:
-                cv.create_text(RX, y, anchor="e", text="(없음)",
-                               font=(FONT, FS(8)), fill=cd["sub"])
-                return 0
-            cur = st.get(key, options[0])
-            if cur not in options:
-                cur = options[0]
-            bx0, bx1 = RX - 176, RX
-            opened = (self._settings_open == key)
-            rrect(bx0, y - 14, bx1, y + 14, 14, fill=SOFT,
-                  outline=cd["border"], width=1)
-            # 글자 수로 자르면 한글·괄호가 섞였을 때 상자 밖으로 넘친다.
-            # 실제 폭을 재서 글꼴을 줄이고, 그래도 넘치면 끝을 자른다.
-            room = (bx1 - 26) - (bx0 + 12)
-            nm, nf = fit_text(cur, 8, room, 6)
-            cv.create_text(bx0 + 12, y, anchor="w", text=nm,
-                           font=nf, fill=cd["text"])
-            ax, dy = bx1 - 15, (-3 if opened else 3)
-            cv.create_line(ax - 5, y - dy, ax, y + dy, ax + 5, y - dy,
-                           width=2, capstyle="round", joinstyle="round",
-                           fill=cd["fill"])
-
-            def flip(k=key):
-                self._settings_open = None if self._settings_open == k else k
-            hits.append((bx0, y - 14, bx1, y + 14, flip))
+            hits.append((x0, y - U(19), XR, y + U(19), flip))
             if not opened:
                 return 0
-            ih = max(20, round(23 * self.ui_k))
-            top = y + 16
-            for i, opt in enumerate(options):
-                iy = top + ih / 2 + i * ih
-                on = (opt == cur)
-                if on:
-                    rrect(bx0, iy - ih / 2 + 2, bx1, iy + ih / 2 - 2, 9,
-                          fill=cd["fill"], outline="")
-                nm2, nf2 = fit_text(opt, 8, (bx1 - 14) - (bx0 + 14), 6)
-                cv.create_text(bx0 + 14, iy, anchor="w", text=nm2,
-                               font=(nf2[0], nf2[1], "bold") if on else nf2,
-                               fill="#ffffff" if on else cd["text"])
+            # 펼친 목록 — 두 줄로 나란히, 고른 것은 채워서
+            gap, cols = U(6), 2
+            w9 = (CW - IN * 2 - gap * (cols - 1)) / cols
+            top = y + U(29)
+            for i, opt in enumerate(opts):
+                a = IN + (i % cols) * (w9 + gap)
+                b = top + (i // cols) * U(38)
+                on = opt == cur
+                self._rr_soft(cv, a, b, a + w9, b + U(33), U(9),
+                              fill=cd["fill"] if on else BOX)
+                t, f = fit(show(opt), 13, 2 if on else 1, w9 - U(22), 9)
+                cv.create_text(a + U(11), b + U(16.5), anchor="w", text=t, font=f,
+                               fill=cd["on"] if on else cd["text"])
 
-                def pick(k=key, v=opt):
-                    st[k] = v
+                def choose(v=opt):
+                    put(key, v)
                     self._settings_open = None
-                hits.append((bx0, iy - ih / 2, bx1, iy + ih / 2, pick))
-            return 16 + ih * len(options)
+                hits.append((a, b, a + w9, b + U(33), choose))
+            return U(38) * ((len(opts) + cols - 1) // cols) + U(6)
 
-        # ── 스티커 (환경설정 안에서 바로 다룬다 — 따로 창을 띄우지 않는다) ──
-        def stk_list(y):
-            """붙여 둔 스티커 — 펼치면 하나씩 편집·잠금·삭제."""
-            app = self._sticker_app(make=False)
-            n = app.count() if app is not None else 0
-            label(y, "붙인 스티커")
-            bx0, bx1 = RX - self._ui(120), RX
-            opened = (self._settings_open == "stk")
-            caret(bx0, bx1, y, opened, f"{n}장", "stk",
-                  on_open=lambda: self._sticker_app())
-            if not opened:
-                return 0
-            app = self._sticker_app()
-            if app is None:
-                cv.create_text(LX, y + 30, anchor="w", text="스티커를 못 불러왔어요",
-                               font=(FONT, FS(8)), fill=cd["sub"])
-                return 16 + self._ui(28)
-            ih = max(24, round(30 * self.ui_k))
-            top = y + 16
-            items = list(app.wins.items())
-            if not items:
-                cv.create_text(LX, top + ih / 2, anchor="w",
-                               text="아직 없어요 — 아래 '새로 붙이기'에서 넣어 보세요",
-                               font=(FONT, FS(8)), fill=cd["sub"])
-                return 16 + ih
-            for i, (sid, w) in enumerate(items):
-                iy = top + ih / 2 + i * ih
-                x = pill(RX, iy, "삭제", lambda s=sid: app.remove_sticker(s))
-                x = pill(x - 6, iy, "풀기" if w.locked else "잠금",
-                         lambda s=sid: app.wins[s].set_locked(
-                             not app.wins[s].locked))
-                x = pill(x - 6, iy, "편집", lambda s=sid: app.edit_sticker(s))
-                nm, nf = fit_text(w.file, 8, (x - 10) - LX, 6)
-                cv.create_text(LX, iy, anchor="w", text=nm, font=nf,
-                               fill=cd["sub"] if w.locked else cd["text"])
-            return 16 + ih * len(items)
-
-        def stk_add(y):
-            """새 스티커 넣기 — 파일 / 클립보드 / 글자."""
-            label(y, "새로 붙이기")
-
-            def run(fn):
-                app = self._sticker_app()
-                if app is not None:
-                    app.dialog_parent = win     # 설정 창 위에 뜨게
-                    self._safe("sticker_add", fn, app)
-            x = pill(RX, y, "글자", lambda: run(lambda a: a.add_text()))
-            x = pill(x - 6, y, "붙여넣기", lambda: run(lambda a: a.paste_clipboard()))
-            pill(x - 6, y, "파일", lambda: run(lambda a: a.add_files()))
+        def ctl_btn(r, y):
+            x = XR
+            for lab, fn, strong in reversed(r["btns"]):
+                x = pill(x, y, lab, fn, strong) - U(6)
             return 0
 
-        def stk_slots(y):
-            """슬롯 — 지금 배치를 이름 붙여 저장해 두고 갈아 끼운다."""
-            app = self._sticker_app(make=False)
-            names = sorted(app.presets) if app is not None else []
-            label(y, "슬롯")
-            bx0, bx1 = RX - self._ui(120), RX
+        def ctl_box(r, y):
+            """글 칸 — 제목 줄 아래에 폭을 다 써서."""
+            top, h = y + U(17), U(r["bh"])
+            self._rr_soft(cv, IN, top, CW - IN, top + h, U(11), fill=BOX)
+            cv.create_window(IN + U(12), top + U(8), anchor="nw", window=r["box"],
+                             width=int(CW - IN * 2 - U(24)), height=int(h - U(16)))
+            extra = h - U(4)
+            if r["hint"]:
+                self._gtext(cv, XR, y, anchor="e", text=r["hint"], font=F(12), fill=cd["sub"])
+            if r["btns"]:
+                x = CW - IN
+                for lab, fn, strong in reversed(r["btns"]):
+                    x = pill(x, top + h + U(25), lab, fn, strong) - U(6)
+                if r["msg"]():
+                    cv.create_text(IN, top + h + U(25), anchor="w", text=r["msg"](),
+                                   font=F(12), fill=cd["sub"])
+                extra += U(44)
+            return extra
 
-            def save_slot():
-                app2 = self._sticker_app()
-                if app2 is not None:
-                    app2.dialog_parent = win
-                    self._safe("sticker_slot", app2.preset_save)
-            x = pill(bx0 - 8, y, "저장", save_slot, strong=True)
-            opened = (self._settings_open == "stkslot")
-            caret(bx0, bx1, y, opened,
-                  f"{len(names)}개" if names else "없음", "stkslot")
-            if not opened or not names:
+        def ctl_list(r, y):
+            """펼치면 하나씩 다루는 목록 (스티커·슬롯)."""
+            items = r["items"]()
+            opened = self._settings_open == r["key"]
+            x0 = XR - U(92)
+            self._rr_soft(cv, x0, y - U(19), XR, y + U(19), U(11), fill=BOX)
+            cv.create_text(x0 + U(14), y, anchor="w", text=r["count"] % len(items),
+                           font=F(13.5), fill=cd["text"])
+            self._bd_ic(cv, "l_up" if opened else "l_down", XR - U(18), y, U(16), cd["sub"])
+
+            def flip():
+                self._settings_open = None if opened else r["key"]
+            hits.append((x0, y - U(19), XR, y + U(19), flip))
+            x = x0 - U(6)
+            for lab, fn, strong in reversed(r["btns"]):
+                x = pill(x, y, lab, fn, strong) - U(6)
+            if not opened:
                 return 0
-            ih = max(24, round(30 * self.ui_k))
-            top = y + 16
-            for i, nm in enumerate(names):
-                iy = top + ih / 2 + i * ih
-                xx = pill(RX, iy, "삭제", lambda s=nm: drop_slot(s))
-                xx = pill(xx - 6, iy, "적용", lambda s=nm: use_slot(s))
-                t, f2 = fit_text(nm, 8, (xx - 10) - LX, 6)
-                cv.create_text(LX, iy, anchor="w", text=t, font=f2,
-                               fill=cd["text"])
-            return 16 + ih * len(names)
+            top = y + U(29)
+            for i, (name, dim, btns) in enumerate(items):
+                iy = top + U(20) + i * U(40)
+                x = CW - IN
+                for lab, fn in reversed(btns):
+                    x = pill(x, iy, lab, fn, h=30) - U(5)
+                t, f = fit(name, 13, 1, x - IN - U(6), 10)
+                cv.create_text(IN, iy, anchor="w", text=t, font=f,
+                               fill=cd["sub"] if dim else cd["text"])
+            if not items:
+                cv.create_text(IN, top + U(16), anchor="w", text=r["empty"], font=F(12.5),
+                               fill=cd["sub"])
+                return U(40)
+            return U(40) * len(items) + U(6)
+        CTL = {"step": ctl_step, "slide": ctl_slide, "tog": ctl_tog, "pick": ctl_pick,
+               "btn": ctl_btn, "box": ctl_box, "list": ctl_list}
 
-        def use_slot(name):
-            app = self._sticker_app()
-            if app is None:
-                return
-            app.preset_combo_name = name
-            self._safe("sticker_slot", app.preset_apply_named, name)
+        def card(y, rows):
+            """흰 카드 하나 — 줄마다 이름·설명과 조작부. 끝난 y 를 돌려준다."""
+            y0 = y
+            y += U(5)
+            for i, r in enumerate(rows):
+                if i:
+                    ln = cv.create_line(IN, y, CW - IN, y, fill=cd["line"],
+                                        width=max(1, int(U(1.2))))
+                    cv.addtag_withtag("ink", ln)
+                h = U(60 if r["desc"] else 54)
+                cy = y + h / 2
+                if r["kind"] == "box":
+                    cy = y + U(24)
+                    h = U(48)
+                rows_y[r["name"]] = cy
+                room = (XR - U(200) if r["kind"] in ("slide", "pick", "list")
+                        else (XR - U(146) if r["kind"] == "step" else XR - U(60))) - IN
+                if r["kind"] in ("btn", "box"):
+                    room = CW - IN * 2
+                n, f = fit(r["name"], 14.5, 2, room, 11)
+                cv.create_text(IN, cy - (U(9) if r["desc"] else 0), anchor="w", text=n,
+                               font=f, fill=cd["text"])
+                if r["desc"]:
+                    d, f = fit(r["desc"], 12, 1, room, 10)
+                    cv.create_text(IN, cy + U(11), anchor="w", text=d, font=f,
+                                   fill=cd["sub"])
+                y += h + (CTL[r["kind"]](r, cy) or 0)
+            y += U(5)
+            bg = self._rr_soft(cv, 0, y0, CW, y, U(14), fill="#ffffff")
+            cv.tag_lower(bg)
+            return y
 
-        def drop_slot(name):
-            app = self._sticker_app(make=False)
-            if app is None:
-                return
-            app.presets.pop(name, None)
-            app.save_config()
-
-        def send_feedback():
-            ok, msg = self._fb_send(fb_text.get("1.0", "end"))
-            self._fb_msg = msg
-            if ok:
-                fb_text.delete("1.0", "end")
-
-        def draw(fit=True):
+        def draw(keep=True):
+            """오른쪽 칸을 다시 그린다."""
+            at = cv.canvasy(0) if keep else 0
             cv.delete("all")
             hits.clear()
             sliders.clear()
-            y = header(24) + 10          # 첫 묶음 제목이 헤더에 붙지 않게
-            timer_rows = [
-                lambda ry: stepper(ry, "목표 작업시간", "goal_hours", 0.5, 16, 0.5, "h"),
-                lambda ry: stepper(ry, "휴식 전환", "idle_sec", 5, 600, 5, "초"),
-                lambda ry: stepper(ry, "잠들기", "sleep_min", 1, 120, 1, "분"),
-                lambda ry: open_picker(ry, "스트레칭 알림", "stretch_every",
-                                       list(self.STRETCH_CHOICES)),
-            ]
-            if self.cfg.get("history"):
-                timer_rows.append(
-                    lambda ry: stepper(ry, "하루 바뀌는 시각", "day_start",
-                                       0, 12, 1, "시"))
-            timer_rows += [
-                lambda ry: toggle(ry, "작업 타이머 표시", "show_timer"),
-                lambda ry: toggle(ry, "작업 프로그램에서만 측정", "work_apps_only"),
-            ]
-            mons = self.monitor_names()
-            if self.cfg.get("pen_monitor_pick") and len(mons) > 2:
-                timer_rows.append(
-                    lambda ry: open_picker(ry, "펜 따라갈 화면",
-                                           "pen_monitor", mons))
-            y = group(y, "타이머", timer_rows)
-            snd_rows = [
-                lambda ry: slider(ry, "타자 소리 볼륨", "sound_volume", 0, 100),
-                lambda ry: slider(ry, "펜 소리 볼륨", "pen_volume", 0, 100),
-                lambda ry: slider(ry, "클릭 소리 볼륨", "poke_volume", 0, 100),
-            ]
-            if self.cfg.get("slime"):
-                snd_rows.append(
-                    lambda ry: slider(ry, "슬라임 소리 볼륨", "slime_volume",
-                                      0, 100))
-                if len(self.slime_kinds) > 1:
-                    snd_rows.append(
-                        lambda ry: open_picker(ry, "슬라임 종류", "slime_kind",
-                                               self.slime_kinds))
-            y = group(y, "소리", snd_rows + [
-                lambda ry: toggle(ry, "타자 소리", "sound"),
-                lambda ry: open_picker(ry, "소리 팩", "sound_pack",
-                                       self.sound_packs),
-            ])
-            disp = []
-            if len(self.skins) > 1:
-                disp.append(lambda ry: open_picker(ry, "패션", "skin",
-                                                  self.skin_names))
-            if self.cfg.get("themes") and IS_WIN:
-                disp.append(lambda ry: open_picker(ry, "테마", "theme",
-                                                  ["기본", "유리"]
-                                                  + (["다크"] if self.cfg.get("dark_theme")
-                                                     else [])))
-                if str(st.get("theme") or "") == "유리":
-                    # 유리 불투명도 — 끌면 그 자리에서 바로 보인다 (요청)
-                    disp.append(lambda ry: slider(ry, "유리 불투명도",
-                                                  "glass_alpha", 0, 100))
-            disp += [
-                lambda ry: stepper(ry, "캐릭터 크기", "scale_pct", 50, 200, 10, "%"),
-                lambda ry: slider(ry, "타이머와 머리 사이 여백", "card_gap",
-                                  CARD_GAP_MIN, CARD_GAP_MAX),
-                gap_adjust_row,
-                lambda ry: stepper(ry, "글자 크기", "font_pct",
-                                   FONT_MIN, FONT_MAX, 5, "%"),
-                lambda ry: toggle(ry, "캐릭터 그림자", "shadow"),
-                lambda ry: toggle(ry, "타블렛 낙서 표시", "trail"),
-                lambda ry: toggle(ry, "항상 위에 표시", "topmost"),
-            ]
-            # 맥은 열쇠가 따로다 — 기본 꺼짐이고, 켜 본 뒤 이상하면
-            # 여기서 다시 끄면 된다 (실패하면 스스로도 꺼진다).
-            disp.append(lambda ry: toggle(
-                ry, "부드러운 가장자리",
-                "smooth_body_mac" if IS_MAC else "smooth_body"))
-            if getattr(sys, "frozen", False):
-                disp.append(lambda ry: toggle(ry, "윈도우 시작 시 자동 실행",
-                                              "autostart"))
-            y = group(y, "표시", disp)
-
-            if self._stickers_on():
-                # 따로 창을 띄우지 않고 여기서 바로 다룬다
-                y = group(y, "스티커", [
-                    stk_list,
-                    stk_add,
-                    stk_slots,
-                    lambda ry: toggle(ry, "화면에 보이기", "stickers_show"),
-                    lambda ry: toggle(ry, "잠금 (클릭 통과)", "stickers_lock"),
-                ])
-
-            self._oval(cv, PAD + 3, y - 4, PAD + 11, y + 4,
-                           fill=cd["fill"], outline="")
-            cv.create_text(PAD + 18, y, anchor="w", text="작업 프로그램",
-                           font=(FONT, FS(9), "bold"), fill=cd["fill"])
-            self._gtext(cv, W - PAD - 4, y, anchor="e", text="쉼표로 구분",
-                           font=(FONT, FS(8)), fill=cd["sub"])
-            y += 16
-            rrect(PAD, y, W - PAD, y + 50, 16, fill="#ffffff",
-                  outline=LINE, width=1)
-            cv.create_window(LX, y + 13, anchor="nw", window=apps_entry,
-                             width=W - PAD * 2 - IN * 2, height=24)
-            y += 50 + 22
-
-            # ── 같이 작업하는 방 ──────────────────────────────────────
-            y = group(y, "같이 작업하는 방", [
-                lambda ry: toggle(ry, "친구들과 같이 보기", "room_on"),
-                lambda ry: toggle(ry, "홈에서 내 캐릭터를 비활성화",
-                                  "room_hide_me"),
-                # '반응 받지 않기' 는 홈 화면의 '알림 끄기' 로 옮겼다 (요청)
-                # — 켜고 끄는 곳이 둘이면 어느 쪽이 참인지 헷갈린다.
-            ])
-            y -= 12
-            cv.create_text(LX, y, anchor="w",
-                           text="켜면 별명·레벨·오늘 작업 시간·자는지가 방에 보입니다.",
-                           font=(FONT, FS(8)), fill=cd["sub"])
-            y += 15
-            y += 3
-            cv.create_text(LX, y, anchor="w",
-                           text="어떤 프로그램을 쓰는지, 창 제목은 보내지 않습니다.",
-                           font=(FONT, FS(8)), fill=cd["sub"])
-            y += 26
-            # 오늘 한 줄은 홈(내 칸 클릭)에서, 방 코드는 설정 파일에서만 —
-            # 입력란이 겹치고 헷갈려서 뺐다 (사용자 요청)
-            for cap, ent, hint in (("방에서 보일 이름", nick_entry,
-                                    "비우면 캐릭터 이름"),):
-                cv.create_text(LX, y, anchor="w", text=cap,
-                               font=(FONT, FS(8)), fill=cd["text"])
-                cv.create_text(W - PAD - 4, y, anchor="e", text=hint,
-                               font=(FONT, FS(8)), fill=cd["sub"])
-                y += 16
-                rrect(PAD, y, W - PAD, y + 44, 14, fill="#ffffff",
-                      outline=LINE, width=1)
-                cv.create_window(LX, y + 10, anchor="nw", window=ent,
-                                 width=W - PAD * 2 - IN * 2, height=24)
-                y += 44 + 16
-            y += 8
-
-            # 뭔가 안 될 때 보내 줄 파일이 있는 폴더 — 경로를 말로 알려 주면 못
-            # 찾는다(지뢰 132). 우클릭 메뉴에서 여기로 옮겼다 (요청).
-            y = group(y, "문제 해결", [err_dir_row])
-
-            if fb_on:
-                self._oval(cv, PAD + 3, y - 4, PAD + 11, y + 4,
-                               fill=cd["fill"], outline="")
-                cv.create_text(PAD + 18, y, anchor="w",
-                               text="건의 사항 · 버그 보내기",
-                               font=(FONT, FS(9), "bold"), fill=cd["fill"])
-                # 제목이 길어 오른쪽에 붙이면 겹친다 — 설명은 아랫줄로
-                y += 15
-                cv.create_text(PAD + 18, y, anchor="w",
-                               text="불편한 점, 추가되었으면 하는 기능 등",
-                               font=(FONT, FS(8)), fill=cd["sub"])
-                y += 15
-                rrect(PAD, y, W - PAD, y + 96, 16, fill="#ffffff",
-                      outline=LINE, width=1)
-                cv.create_window(LX, y + 12, anchor="nw", window=fb_text,
-                                 width=W - PAD * 2 - IN * 2, height=52)
-                sb = (W - PAD - IN - 92, y + 68, W - PAD - IN, y + 68 + 26)
-                rrect(*sb, 13, fill=cd["fill"], outline="")
-                cv.create_text((sb[0] + sb[2]) / 2, (sb[1] + sb[3]) / 2,
-                               text="보내기", font=(FONT, FS(8), "bold"),
-                               fill="#ffffff")
-                cv.create_text(LX, (sb[1] + sb[3]) / 2, anchor="w",
-                               text=self._fb_msg or "",
-                               font=(FONT, FS(8)), fill=cd["sub"])
-                hits.append((*sb, send_feedback))
-                y += 96 + 22
-
-            # 화면에 들어가는 만큼만 보여 주고 나머지는 스크롤로 넘긴다.
-            # 창 높이를 내용에 맞춰 늘리기만 하면 아래가 잘려 저장을 못 누른다.
-            room = self._screen_h() - self._ui(190)
-            view_h = int(min(y, max(self._ui(240), room)))
-            if self._set_h:            # 사용자가 창 끝을 끌어 정한 높이가 우선
-                view_h = int(max(self._ui(160), min(self._set_h, room)))
-            cv.config(height=view_h, scrollregion=(0, 0, W, y))
-            scrolling = y > view_h + 1
-            if scrolling:
-                vbar.pack(side="right", fill="y")
+            rows_y.clear()
+            y = 0.0
+            word = st["find"].replace(" ", "").lower()
+            data = self._set_rows(self._set_ui, apps_box, nick_box, fb_box)
+            if word:
+                n = 0
+                for key, name, _ic in self.SET_TABS:
+                    rows = [r for c in data.get(key, ()) for r in c
+                            if word in (r["name"] + r["desc"] + r["words"] + name)
+                            .replace(" ", "").lower()]
+                    if not rows:
+                        continue
+                    n += len(rows)
+                    self._gtext(cv, U(4), y + U(9), anchor="w", text=name, font=F(13, 2),
+                                fill=cd["sub"])
+                    y = card(y + U(22), rows) + U(16)
+                if not n:
+                    self._gtext(cv, CW / 2, U(60), text="찾는 설정이 없어요", font=F(14),
+                                fill=cd["sub"])
+                    y = U(100)
             else:
-                vbar.pack_forget()
+                for rows in data.get(st["tab"], ()):
+                    if rows:
+                        y = card(y, rows) + U(12)
+                self._bd_ic(cv, "l_check", U(14), y + U(12), U(16), "#1f8a55")
+                self._gtext(cv, U(28), y + U(12), anchor="w", text="바꾸면 바로 적용돼요",
+                            font=F(13), fill=cd["sub"])
+                y += U(30)
+            st["h"] = int(y)
+            cv.config(scrollregion=(0, 0, CW, max(1, int(y))))
+            try:
+                cv.yview_moveto(max(0.0, at / max(1.0, y)))
+            except Exception:
+                pass
+            place()
+        self._set_ui["draw"] = draw
+
+        def place():
+            """오른쪽 칸의 높이 — 다시 켜기 띠가 있으면 그만큼 비운다."""
+            H = max(int(U(200)), win.winfo_height())
+            h = H - HEAD - int(U(68 if pend else 14))
+            cv.place(x=CX, y=HEAD, width=CW, height=h)
+            if st["h"] <= h:
                 cv.yview_moveto(0)
-            draw_bar(scrolling)
-            # 목록을 펼치면 창 높이가 달라진다 — 화면 밖으로 나가지 않게 위치를
-            # 다시 잡는다 (그리는 중에 재진입하지 않도록 예약).
-            # 단, 사람이 창 끝을 끌어 크기를 바꾸는 중에는 건드리지 않는다.
-            # 끄는 도중에 자리를 옮기면 창이 손에서 튀며 깜빡인다.
-            if fit:
-                win.after_idle(fit_window)
+            side()
 
-        def draw_bar(scrolling):
-            """아래에 늘 붙어 있는 띠 — 스크롤해도 저장 버튼이 사라지지 않는다."""
-            bar.delete("all")
-            bar_hits.clear()
-            win.update_idletasks()
-            tw = W + (vbar.winfo_reqwidth() if scrolling else 0)
-            bar.config(width=tw, height=self._ui(78))
-            bar.create_line(0, 1, tw, 1, fill=LINE)
-            self._gtext(bar, tw / 2, self._ui(17),
-                            text="패션 · 크기 · 타이머는 저장 시 재시작",
-                            font=(FONT, FS(8)), fill=cd["sub"])
-            by = self._ui(30)
-            bx0, bx1 = tw / 2 - 64, tw / 2 + 64
-            rrect(bx0, by, bx1, by + 40, 18, on=bar, fill=cd["fill"], outline="")
-            bar.create_text(tw / 2, by + 20, text="저장",
-                            font=(FONT, FS(10), "bold"), fill="#ffffff")
-            bar_hits.append((bx0, by, bx1, by + 40, save))
+        def side():
+            """머리·갈래·다시 켜기 띠 (바깥 캔버스)."""
+            H = max(int(U(200)), win.winfo_height())
+            cv0.delete("all")
+            top_hits.clear()
+            cy = HEAD / 2 + U(1)
+            self._gtext(cv0, U(22), cy, anchor="w", text="환경설정", font=F(18, 2),
+                        fill=cd["text"])
+            fx1 = W - (U(92) if getattr(win, "_chrome", None) else U(18))
+            self._rr_soft(cv0, fx1 - U(150), cy - U(17), fx1, cy + U(17), U(10),
+                          fill=cd["track"])
+            self._bd_ic(cv0, "l_find", fx1 - U(134), cy, U(15), cd["sub"])
+            cv0.create_window(fx1 - U(120), cy, anchor="w", window=find,
+                              width=int(U(112)), height=int(U(24)))
+            if getattr(win, "_chrome", None):
+                self._chrome_draw(win, cv0, W - U(26), cy, dir=-1, r=U(9), tags="ch")
+            for i, (key, name, ic) in enumerate(self.SET_TABS):
+                y0 = HEAD + U(47) * i
+                on = key == st["tab"] and not st["find"]
+                if on:
+                    self._rr_soft(cv0, U(14), y0, U(162), y0 + U(44), U(12),
+                                  fill=cd["fill"])
+                ink = cd["on"] if on else cd["sub"]
+                self._bd_ic(cv0, ic, U(35), y0 + U(22), U(19), ink)
+                (cv0.create_text if on else (lambda *a, **q: self._gtext(cv0, *a, **q)))(
+                    U(55), y0 + U(22), anchor="w", text=name, font=F(14.5, 2 if on else 1),
+                    fill=ink)
+                top_hits.append((U(14), y0, U(162), y0 + U(44),
+                                 lambda k9=key: self._set_goto(k9)))
+            # 스크롤 막대 — 넘칠 때만 얇게
+            vh = max(1, cv.winfo_height() if cv.winfo_ismapped() else H - HEAD - U(14))
+            if st["h"] > vh + 2:
+                a, b = cv.yview()
+                x9 = CX + CW + U(6)
+                self._rr_soft(cv0, x9, HEAD + vh * a, x9 + U(5),
+                              HEAD + max(vh * b, vh * a + U(24)), U(2.5),
+                              fill=self._mix(cd["track"], cd["sub"], .25))
+            if pend:
+                y0, y1 = H - U(60), H - U(14)
+                self._rr_soft(cv0, CX, y0, CX + CW, y1, U(13), fill=cd["text"])
+                my = (y0 + y1) / 2
+                ink = _dk_keep("#1c1c1d") if self._dark else "#ffffff"
+                x1 = CX + CW - U(8)
+                for lab, fn, strong in (("다시 켜기", again, True), ("취소", undo, False)):
+                    f = F(13, 2)
+                    x0 = x1 - self._mw(lab, f) - U(26)
+                    if strong:
+                        self._rr_soft(cv0, x0, my - U(16), x1, my + U(16), U(9),
+                                      fill=cd["fill"])
+                    cv0.create_text((x0 + x1) / 2, my, text=lab, font=f,
+                                    fill=cd["on"] if strong else ink)
+                    top_hits.append((x0, my - U(16), x1, my + U(16), fn))
+                    x1 = x0 - U(4)
+                cv0.create_text(CX + U(16), my, anchor="w", text="다시 켜면 바뀐 모습이 보여요",
+                                font=F(13), fill=ink)
 
-        def set_slider(key, x, sx0, sx1, lo, hi):
-            frac = min(1.0, max(0.0, (x - sx0) / max(sx1 - sx0, 1)))
-            step = 5 if hi > 20 else 1
-            st[key] = int(round((lo + (hi - lo) * frac) / step) * step)
-            if key == "glass_alpha":
-                self._safe("glass_retint", self._glass_retint, st[key])
+        def again():
+            """미뤄 둔 것을 적용하고 스스로 다시 켠다."""
+            skin = "skin" in pend
+            flush()
+            us.update(pend)
+            if skin:                     # 다시 뜬 뒤에 낼 변신 연출을 남긴다
+                us["skin_fx"] = 1
+            shut()
+            if skin:
+                self._safe("spark_snd", self._sparkle_sound)
+            self._restart()
 
-        def on_bar_click(e):
-            for x0, y0, x1, y1, fn in bar_hits:
+        def undo():
+            pend.clear()
+            draw()
+        self._set_ui["again"], self._set_ui["undo"] = again, undo
+
+        # ── 설정 찾기 ──
+        find = tk.Entry(cv0, relief="flat", bd=0, bg=cd["track"], fg=cd["text"],
+                        insertbackground=cd["deep"], font=F(13), highlightthickness=0)
+        hint = tk.Label(find, text="설정 찾기", bg=cd["track"], fg=cd["sub"], font=F(13),
+                        bd=0, padx=0, pady=0, cursor="xterm")
+        hint.place(x=0, rely=0.5, anchor="w")
+        hint.bind("<Button-1>", lambda _e: find.focus_set())
+
+        def on_find(_e=None):
+            t = find.get().strip()
+            if t or win.focus_displayof() is find:
+                hint.place_forget()
+            else:
+                hint.place(x=0, rely=0.5, anchor="w")
+            if t != st["find"]:
+                st["find"] = t
+                self._settings_open = None
+                draw(keep=False)
+        find.bind("<KeyRelease>", on_find)
+        find.bind("<FocusIn>", lambda _e: hint.place_forget())
+        find.bind("<FocusOut>", on_find)
+        self._set_ui["find"] = find
+
+        # ── 누르기 ──
+        def on_wheel(e):
+            if st["h"] > cv.winfo_height():
+                cv.yview_scroll(-4 if e.delta > 0 else 4, "units")
+                side()
+
+        def on_top(e):
+            win.focus_set()
+            if self._chrome_press(win, e):
+                return
+            for x0, y0, x1, y1, fn in list(top_hits):
                 if x0 <= e.x <= x1 and y0 <= e.y <= y1:
                     self._safe("ui_click", self._ui_click)
                     fn()
                     return
 
-        def on_wheel(e):
-            cv.yview_scroll(-3 if e.delta > 0 else 3, "units")
+        def set_slide(x):
+            x0, x1, _y, key, lo, hi = st["slide"]
+            fr = max(0.0, min(1.0, (x - x0) / float(x1 - x0)))
+            stp = 5 if hi - lo > 80 else 1
+            v = int(round((lo + (hi - lo) * fr) / float(stp)) * stp)
+            v = max(lo, min(hi, v))
+            if v != get(key):
+                put(key, v)
+                draw()
 
         def on_click(e):
-            e.y = int(cv.canvasy(e.y))       # 스크롤한 만큼 좌표를 맞춘다
-            for x0, y0, x1, y1, fn in hits:
-                if x0 <= e.x <= x1 and y0 <= e.y <= y1:
+            win.focus_set()                  # 글 칸에서 나온다 — 쓴 것이 거둬진다
+            if self._chrome_press(win, e):
+                return
+            y = cv.canvasy(e.y)
+            for s in sliders:
+                if s[0] - U(12) <= e.x <= s[1] + U(12) and abs(y - s[2]) <= U(16):
+                    st["slide"] = s
+                    set_slide(e.x)
+                    return
+            for x0, y0, x1, y1, fn in list(hits):
+                if x0 <= e.x <= x1 and y0 <= y <= y1:
+                    self._safe("ui_click", self._ui_click)
                     fn()
                     if win.winfo_exists():
                         draw()
                     return
-            for sx0, sx1, sy, key, lo, hi in sliders:
-                if sx0 - 12 <= e.x <= sx1 + 12 and sy - 14 <= e.y <= sy + 14:
-                    set_slider(key, e.x, sx0, sx1, lo, hi)
-                    draw()
-                    return
 
         def on_drag(e):
-            e.y = int(cv.canvasy(e.y))
-            for sx0, sx1, sy, key, lo, hi in sliders:
-                if sy - 16 <= e.y <= sy + 16:
-                    set_slider(key, e.x, sx0, sx1, lo, hi)
-                    draw()
-                    return
+            if st["slide"] is not None:
+                set_slide(e.x)
+            else:
+                self._chrome_drag(win, e)
 
-        def save():
-            new = dict(st)
-            # st는 창을 열 때 떠 온 복사본이라 그 뒤에 바뀐 창 높이를 모른다.
-            # 그대로 저장하면 방금 끌어 정한 높이가 옛 값으로 되돌아간다.
-            new["settings_h"] = int(self._set_h)
-            if self._set_pos:
-                new["settings_pos"] = list(self._set_pos)
-            new["work_apps"] = apps_var.get().strip()
-            new["room_nick"] = nick_var.get().strip()[:14]
-            for k9 in ("magnet", "mag_side"):      # 메뉴·끌기가 정한다 (창을 연 뒤 바뀌었을 수 있다)
-                new[k9] = self.us.get(k9, new.get(k9))
-            _msg = msg_var.get().strip()[:20]
-            new["room_msg"] = _msg
-            new["room_msg_day"] = self._my_workday() if _msg else ""
-            new["room_code"] = code_var.get().strip()[:40]
-            new["goal_hours"] = float(new["goal_hours"])
-            new["idle_sec"] = max(float(new["idle_sec"]), 5.0)
-            new["sleep_min"] = max(1, int(new["sleep_min"]))
-            new["day_start"] = max(0, min(12, int(new.get("day_start", 6))))
-            new["scale_pct"] = max(50, min(200, int(new["scale_pct"])))
-            new["card_gap"] = max(CARD_GAP_MIN, min(CARD_GAP_MAX,
-                                                    int(new.get("card_gap", 0))))
-            new["font_pct"] = max(FONT_MIN, min(FONT_MAX,
-                                                int(new["font_pct"])))
-            for k in ("sound_volume", "pen_volume", "poke_volume",
-                      "slime_volume", "glass_alpha"):
-                if k in new:
-                    new[k] = max(0, min(100, int(new[k])))
-            skin_changed = new.get("skin") != self.us.get("skin")
-            need_restart = (new["scale_pct"] != self.us["scale_pct"]
-                            or new["font_pct"] != self.us.get("font_pct", 100)
-                            or skin_changed
-                            # 테마는 창 바탕색이 켤 때 정해진다 — 다시 켠다
-                            or str(new.get("theme") or "기본")
-                            != str(self.us.get("theme") or "기본")
-                            or bool(new["show_timer"]) != self.timer_on
-                            or bool(new["shadow"]) != bool(self.us.get("shadow", True))
-                            # 가장자리 방식은 파츠 캐시가 통째로 달라진다
-                            # (한쪽은 PIL, 한쪽은 ImageTk) — 다시 켜는 게 안전하다
-                            or (bool(new.get(self._smooth_key))
-                                != bool(self.us.get(self._smooth_key))))
-            old_slime = self.us.get("slime_kind")
-            # 방 코드가 바뀌면 붙어 있던 연결을 끊는다 — 안 그러면 옛 방에
-            # 계속 앉아 있는다 (RoomNet 은 만들 때의 코드를 그대로 쓴다).
-            room_moved = (str(new.get("room_code", "")) != str(self.us.get("room_code", ""))
-                          or bool(new.get("room_on")) != bool(self.us.get("room_on")))
-            self.us.update(new)
-            if room_moved:
-                self._safe("room_move", self._room_reset)
-            self._save_settings()
-            self.idle_thr = self.us["idle_sec"]
-            self.root.attributes("-topmost", bool(self.us["topmost"]))
-            self._init_sound()
-            if self.slime is not None and self.us.get("slime_kind") != old_slime:
-                # 꺼내 놓은 채로 종류를 바꿨으면 그 자리에서 새 것으로 갈아 준다
-                self.slime = None
-                self._slime_grab = None
-                self._slime_hand = None
-                self._safe("slime_swap", self._slime_open)
-            self._apply_autostart()
-            self._safe("stickers_apply", self._apply_stickers)
-            # 여백 보정은 재시작 없이 그 자리에서 — 창이 위로 자라거나 줄어든다
-            self._safe("card_gap", self._relayout_card)
-            win.destroy()
-            if skin_changed:
-                # 다시 뜬 뒤에 낼 연출을 예약해 두고, 지금은 소리부터.
-                self.us["skin_fx"] = 1
-                self._save_settings()
-                self._safe("spark_snd", self._sparkle_sound)
-            if need_restart:
-                self._restart()
+        def on_up(_e):
+            st["slide"] = None
+            self._chrome_release(win)
+        for c9, press in ((cv0, on_top), (cv, on_click)):
+            c9.bind("<Button-1>", lambda e, f9=press: self._safe("set_click", f9, e))
+            c9.bind("<B1-Motion>", lambda e: self._safe("set_drag", on_drag, e))
+            c9.bind("<ButtonRelease-1>", lambda e: self._safe("set_up", on_up, e))
+            c9.bind("<Motion>", lambda e: self._chrome_motion(win, e))
+            c9.bind("<MouseWheel>", lambda e: self._safe("set_wheel", on_wheel, e))
+        win.bind("<Escape>", lambda _e: shut())
 
-        def redraw_resized():
-            self._set_job = None
-            if win.winfo_exists():
-                draw(fit=False)          # 자리는 그대로 — 끄는 중이라 튀면 안 된다
+        # ── 크기와 자리 ──
+        sl, st_, sr, sb = self._screen_box()
+        try:
+            h = int(us.get("settings_h") or 0)
+        except (TypeError, ValueError):
+            h = 0
+        h = max(int(U(420)), min(h or int(U(600)), sb - st_ - int(U(40))))
+        win.geometry("%dx%d" % (W, h))
+        win.update_idletasks()
+        p = us.get("settings_pos")
+        if (isinstance(p, (list, tuple)) and len(p) == 2 and sl - 50 <= p[0] < sr - 80
+                and st_ - 10 <= p[1] < sb - 60):
+            win.geometry("+%d+%d" % (int(p[0]), int(p[1])))
+        else:
+            self._place_near(win, 70, 30)
+        seen = {"wh": None}
 
-        def on_resize(e):
-            """창 끝을 끌어 크기를 바꿨을 때 — 안쪽 칸을 그 높이에 맞춘다.
-
-            Tk는 안쪽 위젯 때문에 창 크기를 다시 잡기도 해서, 사람이 끈 것과
-            자동 조정을 구분해야 한다. 아래 띠 높이를 뺀 값이 실제로 보여 줄
-            높이이고, 그 값이 달라졌을 때만 다시 그린다(무한 반복 방지).
-
-            끄는 동안 이벤트가 수십 번 쏟아진다. 그때마다 전부 다시 그리면
-            창이 덜덜 떨리므로, 잠깐 모았다가 한 번만 그린다.
-            """
+        def on_size(e):
             if e.widget is not win or not win.winfo_exists():
                 return
-            # 옮긴 자리를 기억해 둔다 (크기를 안 바꿔도 이 이벤트가 온다).
-            # winfo_rootx는 테두리 안쪽이라 geometry("+x+y")와 기준이 달라,
-            # 그대로 주고받으면 열 때마다 제목 표시줄만큼 밀린다.
             try:
                 g = win.geometry().split("+")
-                self._set_pos = (int(g[1]), int(g[2]))
-                self.us["settings_pos"] = list(self._set_pos)
+                us["settings_pos"] = [int(g[1]), int(g[2])]
             except Exception:
                 pass
-            want = int(e.height) - bar.winfo_height() - strip.winfo_height()
-            if want < self._ui(160) or abs(want - cv.winfo_height()) <= 2:
-                return
-            self._set_h = want
-            self.us["settings_h"] = want
-            if self._set_job is not None:
-                try:
-                    win.after_cancel(self._set_job)
-                except Exception:
-                    pass
-            self._set_job = win.after(70, redraw_resized)
+            if seen["wh"] != (e.width, e.height):
+                seen["wh"] = (e.width, e.height)
+                us["settings_h"] = int(e.height)
+                place()
+        draw(keep=False)
+        win.after_idle(lambda: win.winfo_exists() and win.bind("<Configure>", on_size,
+                                                              add="+"))
 
-        cv.bind("<Button-1>", on_click)
-        cv.bind("<B1-Motion>", on_drag)
-        def on_bar_press(e):
-            ch9 = getattr(win, "_chrome", None)
-            if ch9 and e.y >= bar.winfo_height() - self.CHROME_EDGE:
-                ch9["rz"] = ("b", e.x_root, e.y_root, win.winfo_width(),
-                             win.winfo_height(), win.winfo_x(), win.winfo_y())
-                return
-            on_bar_click(e)
-        bar.bind("<Button-1>", on_bar_press)
-        for _w in (win, cv, bar):
-            _w.bind("<MouseWheel>", on_wheel)
-        draw()
-        fit_window()
-        # 처음 그린 뒤부터 크기 변화를 듣는다 — 그리는 도중에 들으면
-        # 내부 조정까지 '사람이 끈 것'으로 오해한다
-        win.after_idle(lambda: win.bind("<Configure>", on_resize))
+    def _set_goto(self, tab):
+        """환경설정의 갈래를 바꾼다 (찾던 글은 지운다)."""
+        ui = self._set_ui
+        self._set_tab = ui["st"]["tab"] = tab
+        self._settings_open = None
+        if ui["st"]["find"]:
+            ui["st"]["find"] = ""
+            ui["find"].delete(0, "end")
+            ui["find"].event_generate("<FocusOut>")
+        ui["draw"](keep=False)
+
+    def _set_apply(self, keys):
+        """바뀐 설정을 저장하고 그 값을 들고 있는 곳에 알린다 (환경설정에서만 부른다)."""
+        self._save_settings()
+        if keys & {"sound", "sound_pack", "sound_volume", "pen_volume", "poke_volume",
+                   "slime_volume", "ui_volume"}:
+            self._init_sound()
+        if "idle_sec" in keys:
+            self.idle_thr = self.us["idle_sec"]
+        if "topmost" in keys:
+            self.root.attributes("-topmost", bool(self.us["topmost"]))
+        if "yt_volume" in keys:
+            self._yt_send(c="vol", v=int(self.us.get("yt_volume", 55)))
+        if "slime_kind" in keys and self.slime is not None:
+            # 꺼내 놓은 채로 종류를 바꿨으면 그 자리에서 새 것으로 갈아 준다
+            self.slime = None
+            self._slime_grab = None
+            self._slime_hand = None
+            self._safe("slime_swap", self._slime_open)
+        if "room_on" in keys:
+            self._safe("room_move", self._room_reset)
+        if keys & {"room_nick", "room_hide_me"}:
+            self._room_key_last = None
+        if "autostart" in keys:
+            self._apply_autostart()
+        if keys & {"stickers_show", "stickers_lock"}:
+            self._safe("stickers_apply", self._apply_stickers)
+
+    @staticmethod
+    def _set_row(kind, name, key="", desc="", words="", **q):
+        """환경설정 한 줄의 자료 — 그리는 쪽과 찾기가 같은 것을 본다."""
+        r = {"kind": kind, "name": name, "key": key, "desc": desc, "words": words,
+             "lo": 0, "hi": 100, "step": 1, "suf": "", "inv": False, "fn": None,
+             "fmt": lambda v: "%g" % v, "show": str, "opts": (), "btns": (), "hint": "",
+             "bh": 40, "box": None, "msg": lambda: ""}
+        r.update(q)
+        return r
+
+    def _set_rows(self, ui, apps_box, nick_box, fb_box):
+        """환경설정의 모든 줄 — {갈래: [카드, …]}, 카드는 줄의 목록."""
+        R, cfg, win = self._set_row, self.cfg, self._settings_win
+
+        def hours(v):
+            h, m = int(v), int(round((v - int(v)) * 60))
+            return ("%d시간 %d분" % (h, m) if h and m else
+                    ("%d시간" % h if h else "%d분" % m))
+
+        def secs(v):
+            v = int(v)
+            return "%d초" % v if v < 60 else ("%d분" % (v // 60) if v % 60 == 0
+                                             else "%d분 %d초" % (v // 60, v % 60))
+
+        def clock(v):
+            v = int(v)
+            return ("자정" if v == 0 else "새벽 %d시" % v if v < 7 else
+                    "아침 %d시" % v if v < 12 else "낮 12시")
+        out = {}
+        # ── 타이머 ──
+        a = [R("step", "하루 목표", "goal_hours", words="작업시간", lo=0.5, hi=16, step=0.5,
+               fmt=hours),
+             R("step", "쉬는 것으로 바뀌기까지", "idle_sec", "손을 멈추고 이만큼 지나면 멈춰요",
+               "휴식 전환", lo=5, hi=600, step=5, fmt=secs),
+             R("step", "잠들기까지", "sleep_min", words="수면", lo=1, hi=120,
+               fmt=lambda v: "%d분" % v)]
+        if cfg.get("history"):
+            a.append(R("step", "하루가 바뀌는 시각", "day_start", lo=0, hi=12, fmt=clock))
+        a.append(R("pick", "스트레칭 알림", "stretch_every",
+                   opts=list(self.STRETCH_CHOICES)))
+        n = len([x for x in str(self.us.get("work_apps") or "").split(",") if x.strip()])
+        out["timer"] = [a, [
+            R("tog", "타이머 카드 보이기", "show_timer", "꺼도 시간은 계속 재요",
+              "작업 타이머 표시"),
+            R("tog", "작업 프로그램에서만 재기", "work_apps_only",
+              "아래 목록의 프로그램 %d개를 쓸 때만" % n if n else "아래 목록이 비어 있어요",
+              "측정"),
+            R("box", "작업 프로그램", box=apps_box, bh=104, hint="쉼표로 구분",
+              words="포토샵 클립스튜디오 exe 목록")]]
+        # ── 소리 ──
+        a = [R("tog", "타자 소리", "sound", words="키보드"),
+             R("pick", "키보드 소리 종류", "sound_pack", words="소리 팩",
+               opts=self.sound_packs),
+             R("slide", "타자 소리 크기", "sound_volume", words="볼륨 키보드")]
+        b = [R("slide", "펜 소리 크기", "pen_volume", words="볼륨 타블렛"),
+             R("slide", "누를 때 소리 크기", "poke_volume", words="볼륨 클릭 콕"),
+             R("slide", "단추 소리 크기", "ui_volume", words="볼륨 조작")]
+        if cfg.get("slime"):
+            b.append(R("slide", "슬라임 소리 크기", "slime_volume", words="볼륨"))
+        out["sound"] = [a, b]
+        # ── 꾸미기 ──
+        a = []
+        if len(self.skins) > 1:
+            a.append(R("pick", "옷", "skin", words="패션 변신", opts=self.skin_names))
+        if cfg.get("themes") and IS_WIN:
+            a.append(R("pick", "창 테마", "theme", words="다크 유리 기본",
+                       opts=["기본", "유리"] + (["다크"] if cfg.get("dark_theme") else [])))
+            if self._glass:
+                a.append(R("slide", "유리 불투명도", "glass_alpha", suf="%"))
+        a += [R("step", "캐릭터 크기", "scale_pct", lo=50, hi=200, step=10,
+                fmt=lambda v: "%d%%" % v),
+              R("step", "글자 크기", "font_pct", words="타이머 말풍선", lo=FONT_MIN,
+                hi=FONT_MAX, step=5, fmt=lambda v: "%d%%" % v)]
+        b = [R("slide", "타이머와 머리 사이", "card_gap", words="여백 간격",
+               lo=CARD_GAP_MIN, hi=CARD_GAP_MAX),
+             R("btn", "직접 끌어서 맞추기", words="여백 간격 조정",
+               btns=[("맞추기", self._set_gap_go, True)]),
+             R("tog", "캐릭터 그림자", "shadow"),
+             R("tog", "부드러운 가장자리", self._smooth_key, words="매끈")]
+        if cfg.get("slime") and len(self.slime_kinds) > 1:
+            b.append(R("pick", "슬라임 종류", "slime_kind", opts=self.slime_kinds))
+        out["look"] = [a, b]
+        if self._stickers_on():
+            out["look"].append(self._set_sticker_rows(R, win))
+        # ── 홈 · 친구 ──
+        out["home"] = [[
+            R("tog", "친구들과 같이 보기", "room_on", words="방 홈 온라인"),
+            R("tog", "홈에서 내 캐릭터 숨기기", "room_hide_me", words="비활성화"),
+            R("box", "친구들에게 보일 이름", box=nick_box, hint="비우면 캐릭터 이름",
+              words="별명 닉네임")],
+            [R("btn", "친구에게 보이는 것", desc="이름 · 레벨 · 오늘 작업 시간 · 자는지",
+               words="개인정보"),
+             R("btn", "보내지 않는 것", desc="쓰는 프로그램 이름과 창 제목", words="개인정보")]]
+        # ── 플레이리스트 ──
+        a = []
+        if cfg.get("youtube"):
+            a = [R("slide", "노래 소리 크기", "yt_volume", words="볼륨 유튜브 음악"),
+                 R("pick", "노래 넘기는 순서", "yt_mode", words="반복 섞기",
+                   opts=["seq", "shuffle", "one"],
+                   show=lambda v: {"seq": "차례대로", "shuffle": "섞어서",
+                                   "one": "한 곡 되풀이"}.get(v, str(v)))]
+        a.append(R("btn", "플레이리스트와 환경음", words="음악 노래 백색소음",
+                   btns=[("열기", lambda: self._safe("bgm_win", self._bgm_win), True)]))
+        out["music"] = [a]
+        # ── 동작 ──
+        a = [R("tog", "항상 위에 두기", "topmost", "다른 창에 가려지지 않아요", "맨 앞"),
+             R("tog", "타블렛 낙서 보이기", "trail", words="그림 펜")]
+        if cfg.get("magnet") and (IS_WIN or IS_MAC):
+            a.append(R("tog", "자석 모드", "magnet", "화면 끝으로 끌고 가면 착 붙어요",
+                       fn=self._set_magnet))
+        mons = self.monitor_names()
+        if cfg.get("pen_monitor_pick") and len(mons) > 2:
+            a.append(R("pick", "펜을 따라갈 화면", "pen_monitor", words="모니터 타블렛",
+                       opts=mons))
+        out["act"] = [a]
+        # ── 프로그램 ──
+        a = []
+        if getattr(sys, "frozen", False):
+            a.append(R("tog", "컴퓨터를 켜면 같이 켜기", "autostart",
+                       words="자동 실행 시작 윈도우"))
+        if cfg.get("update_dot"):
+            a.append(R("btn", "업데이트 소식", words="바뀐 점 버전",
+                       btns=[("보기", self.open_update_news, False)]))
+        a.append(R("btn", "오류 기록 폴더", desc="문제가 생기면 이 안의 파일을 보내 주세요",
+                   words="문제 해결 로그",
+                   btns=[("폴더 열기", lambda: self._safe("open_state",
+                                                      self._open_state_dir), False)]))
+        out["app"] = [a]
+        if fb_box is not None:
+            def send():
+                ok, msg = self._fb_send(fb_box.get("1.0", "end"))
+                self._fb_msg = msg
+                if ok:
+                    fb_box.delete("1.0", "end")
+            out["app"].append([R("box", "건의 · 버그 보내기", box=fb_box, bh=104,
+                                 words="문의 제보", btns=[("보내기", send, True)],
+                                 msg=lambda: self._fb_msg or "불편한 점, 있었으면 하는 기능")])
+        return out
+
+    def _set_gap_go(self):
+        """설정을 닫고 캐릭터를 끌어 여백을 맞추는 모드로 들어간다."""
+        self._set_ui["shut"]()
+        self.root.after(150, lambda: self._safe("gap_adjust", self._gap_adjust_start))
+
+    def _set_magnet(self, on):
+        """자석 모드 — 우클릭 메뉴의 체크와 같은 길을 탄다."""
+        self._mag_var.set(bool(on))
+        self._mag_toggle()
+
+    def _set_sticker_rows(self, R, win):
+        """바탕화면 스티커 카드의 줄들."""
+        app = self._sticker_app(make=False)
+
+        def run(fn):
+            a = self._sticker_app()
+            if a is not None:
+                a.dialog_parent = win        # 설정 창 위에 뜨게
+                self._safe("sticker_add", fn, a)
+
+        def stickers():
+            a = self._sticker_app(make=self._settings_open == "stk")
+            if a is None:
+                return []
+            return [(w.file, w.locked, [
+                ("편집", lambda s=sid: a.edit_sticker(s)),
+                ("풀기" if w.locked else "잠금",
+                 lambda s=sid: a.wins[s].set_locked(not a.wins[s].locked)),
+                ("삭제", lambda s=sid: a.remove_sticker(s))])
+                for sid, w in list(a.wins.items())]
+
+        def slots():
+            return [(nm, False, [("적용", lambda s=nm: use(s)),
+                                 ("삭제", lambda s=nm: drop(s))])
+                    for nm in (sorted(app.presets) if app is not None else [])]
+
+        def use(name):
+            a = self._sticker_app()
+            if a is not None:
+                a.preset_combo_name = name
+                self._safe("sticker_slot", a.preset_apply_named, name)
+
+        def drop(name):
+            app.presets.pop(name, None)
+            app.save_config()
+        return [
+            R("tog", "바탕화면 스티커 보이기", "stickers_show"),
+            R("tog", "스티커 잠그기", "stickers_lock", "클릭이 스티커를 지나가요"),
+            R("btn", "스티커 새로 붙이기", btns=[
+                ("파일", lambda: run(lambda a: a.add_files()), False),
+                ("붙여넣기", lambda: run(lambda a: a.paste_clipboard()), False),
+                ("글자", lambda: run(lambda a: a.add_text()), False)]),
+            R("list", "붙인 스티커", "stk", items=stickers, count="%d장",
+              empty="아직 없어요. 위에서 붙여 보세요"),
+            R("list", "스티커 배치 모음", "stkslot", words="슬롯", items=slots,
+              count="%d개", empty="지금 배치를 저장해 두면 여기에 모여요",
+              btns=[("저장", lambda: run(lambda a: a.preset_save()), True)])]
 
 
     def _sanitize_settings(self):
@@ -51007,15 +51650,19 @@ class Mascot:
         이쪽이 닫히는 순간 캐릭터가 하나도 안 남는다.
         """
         import subprocess
-        if self.timer_on:
-            self._timer_save()
+        self._timer_save()           # 표시를 꺼 둬도 잰 것은 남긴다
         self._safe("todo_save", self._todo_save)
         release_instance_lock()
         try:
             if getattr(sys, "frozen", False):
                 subprocess.Popen([sys.executable])
             else:
-                subprocess.Popen([sys.executable, os.path.abspath(__file__),
+                # 켜는 문(run_mascot.py)을 거친다 — 이 파일을 바로 실행하면
+                # 켤 때마다 통째로 번역하느라 180MB 를 더 문다
+                run9 = os.path.join(HERE, "run_mascot.py")
+                if not os.path.isfile(run9):
+                    run9 = os.path.abspath(__file__)
+                subprocess.Popen([sys.executable, run9,
                                   "--char", self.char_arg])
         except Exception:
             self._log_error("restart")
@@ -51052,13 +51699,19 @@ class Mascot:
                      if not c.get("gift", True)) + \
         tuple(c["slot"] for c in CHARS if c.get("gift", True))
     ROOM_SIZE = dict((c["slot"], c["size"]) for c in CHARS if c.get("size"))
-    ROOM_COLS, ROOM_CW, ROOM_CH, ROOM_TOP = 3, 230, 248, 84
-    # 칸 아래에 잡아 두는 자리 (보낼 사람 안내 + 반응 단추 줄).
-    # 126 이던 것을 113 으로 — 세로를 최대로 줄였을 때 위 여백 40px 에
-    # 아래가 59px 로 더 넓었다 (실측, k=1.5). 그 차이 19px 이 여기서
-    # 왔다. 네 곳에 흩어져 있던 숫자를 한 곳으로 모은다.
-    ROOM_BOT = 113
-    ROOM_FIG = 112               # 방에서 캐릭터를 그리는 높이(px)
+    # 홈 칸의 크기 (배율 1 기준) — 배치는 전부 `_room_plan` 한 곳에서 정한다.
+    ROOM_CW, ROOM_CH, ROOM_TOP = 238, 230, 130
+    ROOM_FIG = 120               # 칸에 앉은 캐릭터의 높이(px)
+    # 칸 그림을 남에게 보낼 때의 비율 — 옛 판과 주고받는 값이라 바꾸지 말 것
+    ROOM_THUMB = (230, 248)
+    ROOM_ICON = {"hello": "l_wave", "poke": "l_poke", "cheer": "l_cheer",
+                 "blanket": "l_heart", "snack": "l_cookie", "praise": "l_star"}
+    # 얼굴을 오릴 때 위로 얼마나 올릴까 (칸 높이의 몇 할) — 모자·귀가 긴 캐릭터
+    FACE_UP = {"parts_bing": -.26, "parts_paewang": -.24, "parts_myeoljong": -.32,
+               "parts_dog": -.22, "parts_ginggyu": -.04, "parts_lax": -.08,
+               "parts_hambugi": -.06, "parts_saga": -.30, "parts_junsa": -.38,
+               "parts_quincy": -.28, "parts_gippo": -.62, "parts_dororong": -.10,
+               "parts_dororong_gift": -.06}
 
     def _room_on(self):
         return bool(self.us.get("room_on")) and bool(ROOM_URL) and bool(ROOM_KEY)
@@ -51556,7 +52209,7 @@ class Mascot:
                 cv.create_text(x0 + u(14), keep_y, text="✓", font=self._uf(7, True),
                                fill=deep, tags=("dyn", "mkeep"))
             cv.create_text(x0 + u(26), keep_y, anchor="w", text="문구 저장", font=fb9,
-                           fill=("#ffffff" if on9 else deep), tags=("dyn", "mkeep"))
+                           fill=(cd["on"] if on9 else deep), tags=("dyn", "mkeep"))
             cv.create_text(W - u(24), keep_y, anchor="e",
                            text=("고칠 때까지 매일 보여요" if on9
                                  else "켜 두면 날이 바뀌어도 남아요"),
@@ -52764,7 +53417,7 @@ class Mascot:
             self.canvas.create_text(bx0 + bw / 2, by0 + bh / 2, text=lab,
                                     font=self._cf_n(max(8, int(10 * k)),
                                                     True),
-                                    fill="#ffffff" if on else cd["sub"])
+                                    fill=cd["on"] if on else cd["sub"])
             self._tm_btn.append((bx0, by0, bx0 + bw, by0 + bh, act))
         self._tm_keep2 = keep9
 
@@ -52807,7 +53460,7 @@ class Mascot:
             except Exception:
                 pass
         u, cd = self._ui, self.card
-        line = self._tint(cd["fill"], 0.55)
+        line = cd["line"]
         W, H = int(u(330)), int(u(560))
         win = tk.Toplevel(self.root)
         self._note_winref = win
@@ -52881,175 +53534,129 @@ class Mascot:
             self._note_hits.append((x0, y0, x1, y1, act))
 
         def back_btn(x, y):
-            self._safe("dot", self._soft_dot, cv, x, y, u(13), "#ffffff",
-                       outline=line, width=1.4, shadow=True)
-            cv.create_text(x - u(1), y, text="‹", font=self._uf(14, True),
-                           fill=cd["text"])
+            self._rr_soft(cv, x - u(13), y - u(13), x + u(13), y + u(13), u(9),
+                          fill="#ffffff")
+            self._bd_ic(cv, "l_left", x - u(1), y, u(15), cd["text"])
             hit(x - u(16), y - u(16), x + u(16), y + u(16), ("back",))
 
-        def pill_btn(x0, y0, x1, y1, lab, main, act):
-            self._rr_soft(cv, x0, y0, x1, y1, (y1 - y0) / 2,
-                          fill=cd["fill"] if main else "#ffffff",
-                          outline="" if main else line,
-                          width=0 if main else 1.4)
-            cv.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=lab,
-                           font=self._uf(10, True),
-                           fill="#ffffff" if main else cd["sub"])
+        def pill_btn(x0, y0, x1, y1, lab, main, act, icon=""):
+            self._rr_soft(cv, x0, y0, x1, y1, u(12),
+                          fill=cd["fill"] if main else "#ffffff")
+            f9 = self._uf(10, 2)
+            ink9 = cd["on"] if main else cd["text"]
+            iw9 = u(23) if icon else 0
+            x9 = (x0 + x1) / 2 - (self._mw(lab, f9) + iw9) / 2
+            if icon:
+                self._bd_ic(cv, icon, x9 + u(8), (y0 + y1) / 2, u(17), ink9)
+            cv.create_text(x9 + iw9, (y0 + y1) / 2, text=lab, anchor="w",
+                           font=f9, fill=ink9)
             hit(x0, y0, x1, y1, act)
 
         def d_list():
+            """목록 — 쪽지마다 흰 카드 하나 (얼굴·이름·시각·첫 줄). 안 읽은 것은
+            테두리와 빨간 점."""
             d = self._notes_get()
             read9 = set(d.get("rd") or [])
-            im9 = self._note_env(u(30), u(21), cd["fill"], seal_k=0.22)
-            if im9:
-                cv.create_image(W / 2 - u(46), u(30), image=keep(im9))
-            cv.create_text(W / 2 + u(8), u(30), text="쪽지함",
-                           font=self._uf(14, True), fill=cd["text"])
-            tw, th = u(92), u(26)
             n_un = self._note_unread()
             rows_in = list(reversed(d["list"]))
             rows_sent = list(reversed(self._notes_sent_get()))
+            ty, th, tw = u(13), u(32), u(100)
+            self._rr_soft(cv, u(14), ty, u(18) + tw * 2, ty + th, u(10),
+                          fill=cd["track"])
             for i, (lab, key9) in enumerate((("받은 쪽지", "in"),
                                              ("보낸 쪽지", "sent"))):
                 on = (nw["tab"] == key9)
-                if key9 == "in" and n_un:
-                    lab += " %d" % n_un
-                x0 = W / 2 - tw - u(5) + i * (tw + u(10))
-                self._rr_soft(cv, x0, u(52), x0 + tw, u(52) + th, th / 2,
-                              fill=cd["fill"] if on else "#ffffff",
-                              outline="" if on else line,
-                              width=0 if on else 1)
-                cv.create_text(x0 + tw / 2, u(52) + th / 2, text=lab,
-                               font=self._uf(9, True),
-                               fill="#ffffff" if on else cd["sub"])
-                hit(x0, u(52), x0 + tw, u(52) + th, ("tab", key9))
+                x0 = u(16) + i * tw
+                if on:
+                    self._rr_soft(cv, x0, ty + u(2), x0 + tw, ty + th - u(2), u(8),
+                                  fill="#ffffff")
+                f9 = self._uf(9, 2 if on else 1)
+                nt9 = n_un if key9 == "in" else 0
+                bw9 = u(18) if nt9 else 0
+                x9 = x0 + tw / 2 - (self._mw(lab, f9) + bw9) / 2
+                cv.create_text(x9, ty + th / 2, anchor="w", text=lab, font=f9,
+                               fill=cd["text"] if on else cd["sub"])
+                if nt9:
+                    bx9 = x9 + self._mw(lab, f9) + u(11)
+                    self._soft_dot(cv, bx9, ty + th / 2, u(7.5), "#e5484d")
+                    cv.create_text(bx9, ty + th / 2, text=str(min(99, nt9)),
+                                   font=self._uf(7, 2), fill="#ffffff")
+                hit(x0, ty, x0 + tw, ty + th, ("tab", key9))
             rows = rows_in if nw["tab"] == "in" else rows_sent
-            per = 4
+            per = 5
             pages = max(1, (len(rows) + per - 1) // per)
             nw["page"] = max(0, min(nw["page"], pages - 1))
             page_rows = rows[nw["page"] * per:(nw["page"] + 1) * per]
-            ry = u(94)
+            ry, rh = u(58), u(72)
             if not rows:
-                im9 = self._note_env(u(56), u(40), cd["fill"],
-                                     sealed=False)
-                if im9:
-                    cv.create_image(W / 2, u(200), image=keep(im9))
-                self._gtext(cv, W / 2, u(244),
-                               text="아직 주고받은 쪽지가 없어요"
-                               if nw["tab"] == "in"
-                               else "아직 보낸 쪽지가 없어요",
-                               font=self._uf(9, True), fill=cd["sub"])
+                self._soft_dot(cv, W / 2, u(208), u(28), cd["soft"])
+                self._bd_ic(cv, "l_mail", W / 2, u(208), u(28), cd["deep"])
+                self._gtext(cv, W / 2, u(256),
+                            text="아직 주고받은 쪽지가 없어요"
+                            if nw["tab"] == "in" else "아직 보낸 쪽지가 없어요",
+                            font=self._uf(10, True), fill=cd["sub"])
             for r in page_rows:
-                rh = u(84)
-                if nw["tab"] == "in" and r.get("k") == "hr":
-                    # 하트 반응 — 편지가 아니라 가벼운 한 칸
-                    slot9 = str(r.get("f") or "")
-                    rh = u(56)
-                    unread9 = int(r.get("id") or 0) not in read9
-                    self._rr_soft(cv, u(14), ry + u(2), W - u(14),
-                                  ry + rh - u(2), u(14),
-                                  fill="#fff5f7" if unread9 else "#ffffff",
-                                  outline=self._tint("#e8688c", 0.5)
-                                  if unread9 else line,
-                                  width=1.4 if unread9 else 1)
-                    hh9 = self._note_heart(u(16), "#e8688c")
+                got9 = nw["tab"] == "in"
+                heart9 = got9 and r.get("k") == "hr"
+                slot9 = str(r.get("f" if got9 else "to") or "")
+                new9 = got9 and int(r.get("id") or 0) not in read9
+                x0, x1, y1 = u(14), W - u(14), ry + rh
+                self._rr_soft(cv, x0, ry, x1, y1, u(13), fill="#ffffff",
+                              outline=cd["fill"] if new9 else "",
+                              width=1.6 if new9 else 0)
+                f9 = self._room_face(slot9, u(44))
+                if f9 is not None:
+                    cv.create_image(x0 + u(12), ry + rh / 2, image=keep(f9), anchor="w")
+                tx = x0 + u(68)
+                nm9, fn9 = self._note_name(slot9), self._uf(10, 2)
+                cv.create_text(tx, ry + u(23), anchor="w", text=nm9, font=fn9,
+                               fill=cd["text"])
+                if new9:
+                    self._soft_dot(cv, tx + self._mw(nm9, fn9) + u(9), ry + u(23),
+                                   u(3.6), "#e5484d")
+                ago9, fa9 = self._note_ago(r.get("ts")), self._uf(8, True)
+                cv.create_text(x1 - u(14), ry + u(23), anchor="e", text=ago9, font=fa9,
+                               fill=cd["sub"])
+                txt9 = ("내 편지를 좋아해요" if heart9
+                        else " ".join(str(r.get("t") or "").split()))
+                rx9 = x1 - u(14)
+                if heart9 or (not got9 and r.get("hr")):     # 하트 반응
+                    hh9 = self._note_heart(u(15), "#e8688c")
                     if hh9:
-                        cv.create_image(u(34), ry + rh / 2,
-                                        image=keep(hh9))
-                    cv.create_text(u(52), ry + rh / 2 - u(1), anchor="w",
-                                   text="%s 님이 내 편지를 좋아해요"
-                                   % self._note_name(slot9),
-                                   font=self._uf(9, True),
+                        cv.create_image(rx9, ry + u(48), image=keep(hh9), anchor="e")
+                    rx9 -= u(22)
+                if not got9 and r.get("re"):                 # 답장으로 보낸 것
+                    fr9 = self._uf(8, True)
+                    w9 = self._mw("답장", fr9) + u(12)
+                    self._rr_soft(cv, rx9 - w9, ry + u(40), rx9, ry + u(56), u(5),
+                                  fill=cd["soft"])
+                    cv.create_text(rx9 - w9 / 2, ry + u(48), text="답장", font=fr9,
                                    fill=cd["text"])
-                    cv.create_text(W - u(24), ry + rh - u(14), anchor="e",
-                                   text=self._note_ago(r.get("ts")),
-                                   font=self._uf(8, True), fill=cd["sub"])
-                    hit(u(10), ry, W - u(10), ry + rh, ("hrread", r))
-                    ry += rh + u(10)
-                    continue
-                if nw["tab"] == "in":
-                    slot9 = str(r.get("f") or "")
-                    col9 = self._room_tone(slot9)
-                    sealed = int(r.get("id") or 0) not in read9
-                    ew, eh = u(208), u(64)
-                    ex1 = W - u(14)
-                    im9 = self._note_env(ew, eh, col9, sealed=sealed)
-                    if im9:
-                        cv.create_image(ex1 - ew / 2, ry + rh / 2,
-                                        image=keep(im9))
-                    self._gtext(cv, u(16), ry + rh / 2 - u(9), anchor="w",
-                                   text="From. %s" % self._note_name(slot9),
-                                   font=self._uf(10, True),
-                                   fill=self._shade(col9, 0.15))
-                    cv.create_text(u(16), ry + rh / 2 + u(12), anchor="w",
-                                   text=self._note_ago(r.get("ts")),
-                                   font=self._uf(8, True), fill=cd["sub"])
-                    st9 = self._note_stamp(u(12), col9, slot9)
-                    if st9:
-                        cv.create_image(ex1 - u(24), ry + u(30),
-                                        image=keep(st9))
-                    cv.create_text(ex1 - u(15), ry + rh - u(20),
-                                   anchor="e",
-                                   text="열어 보기 ›" if sealed else "읽음",
-                                   font=self._uf(8, True),
-                                   fill=self._shade(cd["fill"], 0.1)
-                                   if sealed else "#c9c3ce")
-                    hit(u(10), ry, W - u(10), ry + rh, ("open", r))
-                else:
-                    slot9 = str(r.get("to") or "")
-                    col9 = self._room_tone(slot9)
-                    self._rr_soft(cv, u(14), ry + u(4), W - u(14),
-                                  ry + rh - u(4), u(14), fill="#ffffff",
-                                  outline=line, width=1)
-                    cv.create_text(u(28), ry + u(22), anchor="w",
-                                   text="To. %s" % self._note_name(slot9),
-                                   font=self._uf(10, True),
-                                   fill=self._shade(col9, 0.15))
-                    cv.create_text(W - u(28), ry + u(23), anchor="e",
-                                   text=self._note_ago(r.get("ts")),
-                                   font=self._uf(8, True), fill=cd["sub"])
-                    txt9 = " ".join(str(r.get("t") or "").split())
-                    if len(txt9) > 24:
-                        txt9 = txt9[:24] + "…"
-                    cv.create_text(u(28), ry + u(48), anchor="w",
-                                   text=txt9, font=self._uf(9),
-                                   fill=cd["text"])
-                    if r.get("hr"):          # 상대가 하트를 눌렀다
-                        hh9 = self._note_heart(u(14), "#e8688c")
-                        if hh9:
-                            cv.create_image(W - u(32), ry + u(48),
-                                            image=keep(hh9))
-                    if r.get("re"):          # 답장으로 보낸 것
-                        cv.create_text(W - u(28), ry + rh - u(22),
-                                       anchor="e", text="답장 ›",
-                                       font=self._uf(8, True),
-                                       fill=self._shade(cd["fill"], 0.1))
-                    hit(u(10), ry, W - u(10), ry + rh, ("sopen", r))
-                ry += rh + u(10)
+                    rx9 -= w9 + u(6)
+                fb9 = self._uf(9, True)
+                cv.create_text(tx, ry + u(48), anchor="w", font=fb9,
+                               text=self._fit_text(cv, txt9, fb9, rx9 - tx - u(4)),
+                               fill=cd["text"] if new9 or not got9 else cd["sub"])
+                hit(x0, ry, x1, y1, ("hrread" if heart9 else "open" if got9
+                                     else "sopen", r))
+                ry += rh + u(8)
             if pages > 1:
-                py9 = H - u(84)
-                self._gtext(cv, W / 2, py9, text="%d / %d"
-                               % (nw["page"] + 1, pages),
-                               font=self._uf(8), fill=cd["sub"])
-                for tx9, ch9, on9, d9 in ((W / 2 - u(52), "‹",
-                                           nw["page"] > 0, -1),
-                                          (W / 2 + u(52), "›",
+                py9 = u(58) + per * (rh + u(8)) + u(8)
+                self._gtext(cv, W / 2, py9, text="%d / %d" % (nw["page"] + 1, pages),
+                            font=self._uf(9, True), fill=cd["sub"])
+                for tx9, ic9, on9, d9 in ((W / 2 - u(40), "l_left", nw["page"] > 0, -1),
+                                          (W / 2 + u(40), "l_right",
                                            nw["page"] < pages - 1, 1)):
-                    cv.create_text(tx9, py9, text=ch9,
-                                   font=self._uf(13, True),
-                                   fill=cd["text"] if on9 else "#d8d2dc")
+                    self._bd_ic(cv, ic9, tx9, py9, u(16),
+                                cd["text"] if on9 else "#cfc5d1")
                     if on9:
-                        hit(tx9 - u(12), py9 - u(12), tx9 + u(12),
-                            py9 + u(12), ("page", d9))
-            by0 = H - u(58)
-            pill_btn(u(46), by0, W - u(46), by0 + u(38), "편지 쓰기",
-                     True, ("write", None))
-            hm9 = self._note_heart(u(11), "#ffffff")
-            if hm9:
-                cv.create_image(u(74), by0 + u(19), image=keep(hm9))
-            self._gtext(cv, W / 2, H - u(11),
-                           text="쪽지는 30일 뒤에 살짝 사라져요",
-                           font=self._uf(8, True), fill=cd["sub"])
+                        hit(tx9 - u(14), py9 - u(12), tx9 + u(14), py9 + u(12),
+                            ("page", d9))
+            else:
+                self._gtext(cv, W / 2, H - u(72), text="쪽지는 30일 뒤에 사라져요",
+                            font=self._uf(9, True), fill=cd["sub"])
+            pill_btn(u(14), H - u(56), W - u(14), H - u(14), "쪽지 쓰기", True,
+                     ("write", None), "l_mail")
 
         def sheet(x0, y0, w, h, head, head_col, body, foot, foot_col,
                   stamp_slot, stamp_col, ts, vis, key, small=False):
@@ -53230,8 +53837,8 @@ class Mascot:
             hearted = bool(r.get("hrd"))
             self._safe("dot", self._soft_dot, cv, u(30), by0 + u(18),
                        u(16), "#ffe9f0" if hearted else "#ffffff",
-                       outline="#e8688c" if hearted else line,
-                       width=1.4, shadow=True)
+                       outline="#e8688c" if hearted else "",
+                       width=1.4 if hearted else 0)
             hh9 = self._note_heart(u(15),
                                    "#e8688c" if hearted else "#d8bfc8")
             if hh9:
@@ -53268,24 +53875,23 @@ class Mascot:
                                           ring=cd["fill"] if on else None)
                 if pt9:
                     cv.create_image(cx, u(58), image=keep(pt9))
-                cv.create_text(cx, u(86),
+                cv.create_text(cx, u(84),
                                text=self._note_name(slot9),
                                font=self._uf(9, True),
                                fill=cd["text"] if on
                                else self._shade(cd["sub"], 0.12))
                 hit(cx - u(24), u(36), cx + u(24), u(94), ("peer", slot9))
-            for tx9, ch9, on9, d9 in ((u(16), "‹", nw["fpage"] > 0, -1),
-                                      (W - u(16), "›",
+            for tx9, ic9, on9, d9 in ((u(16), "l_left", nw["fpage"] > 0, -1),
+                                      (W - u(16), "l_right",
                                        nw["fpage"] < pages - 1, 1)):
-                cv.create_text(tx9, u(58), text=ch9,
-                               font=self._uf(15, True),
-                               fill=cd["text"] if on9 else "#d8d2dc")
+                self._bd_ic(cv, ic9, tx9, u(58), u(16),
+                            cd["text"] if on9 else "#cfc5d1")
                 if on9:
                     hit(tx9 - u(12), u(40), tx9 + u(12), u(76),
                         ("fpage", d9))
-            self._gtext(cv, W / 2, u(100), text="%d / %d"
+            self._gtext(cv, W / 2, u(102), text="%d / %d"
                            % (nw["fpage"] + 1, pages),
-                           font=self._uf(8, True), fill=cd["sub"])
+                           font=self._uf(7, True), fill=cd["sub"])
             pw3, ph3 = u(298), u(300)
             pp9 = self._note_paper(pw3, ph3)
             if pp9:
@@ -53349,12 +53955,11 @@ class Mascot:
                 ty9 = H - u(80)
                 self._rr_soft(cv, W / 2 - tw9 / 2 - u(12), ty9 - u(11),
                               W / 2 + tw9 / 2 + u(12), ty9 + u(11),
-                              u(11), fill="#ffffff",
-                              outline=self._tint(cd["fill"], 0.5),
-                              width=1.2)
+                              u(9), fill="#ffffff", outline=cd["fill"], width=1.4)
                 cv.create_text(W / 2, ty9, text=nw["status"], font=f9,
-                               fill=self._shade(cd["fill"], 0.1))
-            self._chrome_draw(win, cv, W - u(18), u(15), dir=-1, r=u(6))
+                               fill=cd["text"])
+            self._chrome_draw(win, cv, W - u(24), u(29) if view == "list" else u(24),
+                              dir=-1, r=u(8))
 
         def on_click(e):
             if self._chrome_press(win, e):
@@ -53485,6 +54090,8 @@ class Mascot:
                 key9 = ("sc_re" if (isinstance((nw.get("note") or {})
                                                .get("re"), dict)
                                     and e.y < u(250)) else "sc_me")
+            elif nw["view"] == "list":
+                key9 = "page"
             else:
                 return
             nw[key9] = max(0, int(nw.get(key9) or 0) + d9)
@@ -54147,15 +54754,81 @@ class Mascot:
         self.us["floor_fix"] = self.FLOOR_FIX
         self._save_settings()
 
-    ROOM_VIEWS = ("카드 보기", "심플 모드", "전체 보기")
+    ROOM_VIEWS = ("카드", "목록")
+
+    def _room_px(self, px, k, bold=0):
+        """홈 글꼴 — 디자인 눈금의 px 를 그대로 적는다 (칸 배율 k 를 곱한다)."""
+        return ui_font(max(5, int(round(px * k / self._tk_ppp()))), bold)
+
+    def _room_plan(self, W, H, n, m, k):
+        """홈의 자리 — **그리는 쪽과 창 크기를 정하는 쪽이 같은 값을 본다** (지뢰 55).
+
+        n 지금 함께 있는 사람 · m 쉬는 중인 사람. 칸은 자리에 맞춰 커지거나
+        줄어들고(f), 그래서 쪽을 넘기지 않아도 모두 한 화면에 보인다.
+        """
+        pad, gap = int(28 * k), int(14 * k)
+        top = int(self.ROOM_TOP * k)
+        s0, s1 = int(92 * k), int(164 * k)
+        dy1 = H - int(20 * k)
+        dy0 = dy1 - int(72 * k)
+        inw = max(int(200 * k), W - pad * 2)
+        g0 = s1 + int(48 * k)
+        wide = inw >= 600 * k
+        # 창이 작으면 선반의 얼굴부터 작아진다 — 안 그러면 쉬는 사람이 자리를
+        # 다 차지해 함께 있는 사람의 칸이 창 밖으로 밀렸다
+        for sk in (1.0, 0.8, 0.64):
+            sc = max(3, int((inw - 16 * k) // (92 * k * sk)))
+            sr = -(-m // sc) if m else 0
+            sh = int(sr * 80 * k * sk + 16 * k) if m else 0
+            room = dy0 - int(18 * k) - g0 - (sh + int(48 * k) if m else 0)
+            best = None
+            for c in ((3, 4, 5, 6, 7) if wide else (2, 1, 3, 4, 5)):
+                r = max(1, -(-max(1, n) // c))
+                w9 = (inw - (c - 1) * gap) / float(c)
+                f = min(1.0 if n else 0.8, w9 / (self.ROOM_CW * k),
+                        (room - (r - 1) * gap) / float(r) / (self.ROOM_CH * k))
+                if best is None or f > best[0] + 0.02:
+                    best = (f, c, r, w9)
+            if not m or best[0] >= 0.55:
+                break
+        f, cols, rows, cw = best
+        f = max(0.34, f)
+        kc = round(k * f, 3)
+        cw = int(min(cw, self.ROOM_CW * kc * 1.5))
+        ch = int(self.ROOM_CH * kc)
+        left = (W - cols * cw - (cols - 1) * gap) // 2
+        g1 = g0 + rows * ch + (rows - 1) * gap
+        return {"pad": pad, "gap": gap, "top": top, "s0": s0, "s1": s1,
+                "g0": g0, "g1": g1, "cols": cols, "rows": rows, "cw": cw,
+                "ch": ch, "kc": kc, "left": left, "sc": sc, "sr": sr, "sk": sk,
+                "sh0": g1 + int(48 * k), "sh1": g1 + int(48 * k) + sh,
+                "dy0": dy0, "dy1": dy1, "need": g1 + (sh + int(48 * k) if m else 0)
+                + int(18 * k) + (dy1 - dy0) + int(20 * k)}
+
+    def _room_split(self, people=None):
+        """(지금 함께, 쉬는 중) — 켜 있는 사람은 칸으로, 꺼진 사람은 아래 선반으로."""
+        people = self._room_seats() if people is None else people
+        return ([q for q in people if not q.get("off")],
+                [q for q in people if q.get("off")])
+
+    def _room_open_size(self):
+        """처음 여는 크기 — 지금 있는 사람 수에 맞추되 세 칸 두 줄보다 작지 않게."""
+        k = self._room_k()
+        W = int(800 * k)
+        on, off = self._room_split()
+        need = max(self._room_plan(W, 10 ** 6, len(on), len(off), k)["need"],
+                   int(900 * k))
+        sh = self.root.winfo_screenheight()
+        return W, int(min(need, sh * 0.92))
 
     def _room_view(self):
-        """지금 보기 방식 (0/1/2). 옛 설정(room_all)도 받아 준다."""
+        """지금 보기 방식 (0 카드 / 1 목록). 옛 '전체 보기'(2)는 카드로 본다 —
+        이제 카드 보기가 저절로 전원을 한 화면에 담는다."""
         v = self.us.get("room_view")
         if v is None:
             v = 1 if self.us.get("room_all") else 0
         try:
-            return max(0, min(len(self.ROOM_VIEWS) - 1, int(v)))
+            return 1 if int(v) == 1 else 0
         except Exception:
             return 0
 
@@ -54165,37 +54838,13 @@ class Mascot:
         self.us["room_all"] = (v == 1)      # 옛 키도 맞춰 둔다
         return v
 
-    def _room_full_fit(self, n, availW, availH, k):
-        """전체 보기 — 전원이 들어가는 가장 큰 배율과 칸 수.
-
-        열 수를 하나씩 넣어 보고 가장 크게 그릴 수 있는 것을 고른다.
-        너무 작아지면 글자를 못 읽으니 하한을 둔다.
-        """
-        n = max(1, int(n))
-        best = None
-        for c2 in range(1, n + 1):
-            r2 = -(-n // c2)
-            f2 = min(availW / max(1.0, c2 * self.ROOM_CW * k),
-                     availH / max(1.0, r2 * self.ROOM_CH * k))
-            if best is None or f2 > best[0]:
-                best = (f2, c2, r2)
-        f2, c2, r2 = best
-        return max(0.34, min(1.0, f2)), c2, r2
-
     def _room_k(self):
-        """방 전용 배율 — 화면이 짧으면 3줄이 들어가게 살짝 줄인다.
-
-        사가 맥은 세로 여유가 2줄뿐이라 카드가 페이지로 밀렸다. 3열 3줄을
-        지키는 쪽이 우선이고, 줄이는 한계는 72%다 (그 밑으론 글자가 못 읽힘).
-        """
+        """방 전용 배율 — 화면이 짧으면 창이 들어가게 줄인다 (72% 까지)."""
         k = self.ui_k
         try:
-            sh = self.root.winfo_screenheight()
-            need = (self.ROOM_TOP + 16 + 126 + 3 * self.ROOM_CH) * k
-            if need > 0:
-                fit = (sh * 0.92) / need
-                if fit < 1.0:
-                    k *= max(0.72, fit)
+            fit = (self.root.winfo_screenheight() * 0.92) / (1016.0 * k)
+            if fit < 1.0:
+                k *= max(0.72, fit)
         except Exception:
             pass
         return k
@@ -55203,70 +55852,6 @@ class Mascot:
         self._room_meta_h[k9] = v
         return v
 
-    def _room_floor_img(self, w, h, r, band_h, color):
-        """카드 바닥 띠 한 장 — 칸의 둥근 모양을 그대로 따라 오려 낸다.
-
-        띠를 따로 둥근 사각형으로 그리면 그 가장자리가 흰 바탕 위에서
-        부드럽게 사라져 칸 좌우에 흰 테가 남는다 (제보). 칸 전체 모양을
-        만든 뒤 **아래 band_h 만큼만 잘라** 쓰면 띠의 좌우 끝이 곧 칸의
-        끝이라 틈이 없다.
-        """
-        w, h, band_h = int(w), int(h), int(band_h)
-        color = _dk_dim(color)                        # 다크 테마
-        key = ("floor", w, h, int(r), band_h, color)
-        ph = self._soft_cache.get(key)
-        if ph is not None:
-            return ph
-        S = 4
-        full = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
-        ImageDraw.Draw(full).rounded_rectangle(
-            [0, 0, w * S - 1, h * S - 1], radius=int(r) * S, fill=color)
-        band = full.crop((0, (h - band_h) * S, w * S, h * S))
-        band = band.resize((w, band_h), Image.LANCZOS)
-        ph = ImageTk.PhotoImage(band)
-        ph._pil_src = band               # 유리 창은 판에 진짜 알파로 올린다
-        if len(self._soft_cache) > 300:          # 상한 (지뢰 18)
-            for k2 in list(self._soft_cache)[:150]:
-                self._soft_cache.pop(k2, None)
-        self._soft_cache[key] = ph
-        return ph
-
-    def _room_card_bg(self, w, h, r, floor_h, top, floor):
-        """카드 바탕 한 장 — 위는 흰색, 아래 floor_h 는 테마색.
-
-        예전에는 흰 둥근 사각형을 깔고 그 위에 바닥 색 둥근 사각형을 얹었다.
-        둘 다 가장자리를 부드럽게 그리므로, 겹치는 자리에서 아래 흰색이
-        1~2px 비쳐 **칸 좌우에 흰 테가 남았다** (제보). 한 장으로 그리면
-        틈이 있을 수 없다 (게이지와 같은 이야기 — 지뢰 65).
-        """
-        w, h = int(w), int(h)
-        top, floor = _dk_dim(top), _dk_dim(floor)    # 다크 테마
-        key = ("cardbg", w, h, int(r), int(floor_h), top, floor)
-        ph = self._soft_cache.get(key)
-        if ph is not None:
-            return ph
-        S = 4
-        im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
-        dr = ImageDraw.Draw(im)
-        dr.rounded_rectangle([0, 0, w * S - 1, h * S - 1],
-                             radius=int(r) * S, fill=top)
-        # 바닥 색 — 같은 둥근 모양으로 잘라 넣어 좌우가 칸에 꽉 찬다
-        fl = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
-        ImageDraw.Draw(fl).rectangle(
-            [0, (h - int(floor_h)) * S, w * S - 1, h * S - 1], fill=floor)
-        mask = Image.new("L", (w * S, h * S), 0)
-        ImageDraw.Draw(mask).rounded_rectangle(
-            [0, 0, w * S - 1, h * S - 1], radius=int(r) * S, fill=255)
-        im.paste(fl, (0, 0), Image.composite(
-            fl.getchannel("A"), Image.new("L", mask.size, 0), mask))
-        im = im.resize((w, h), Image.LANCZOS)
-        ph = ImageTk.PhotoImage(im)
-        if len(self._soft_cache) > 300:          # 상한 (지뢰 18)
-            for k2 in list(self._soft_cache)[:150]:
-                self._soft_cache.pop(k2, None)
-        self._soft_cache[key] = ph
-        return ph
-
     ROOM_PAD = 6      # 흰 테두리가 잘리지 않게 두는 좌우 여백 (두 배 판 기준)
 
     @staticmethod
@@ -55290,7 +55875,8 @@ class Mascot:
         """
         # 폼이 열쇠에 없으면 사가가 변신해도 남의 화면이 안 바뀐다 (지뢰 89)
         f9 = self._slot_form(slot)
-        key = ("pil", slot, tag, f9)
+        h = self._room_fig_h(slot)
+        key = ("pil", slot, tag, f9, h)
         got = self._room_pil_cache.get(key)
         if got is not None:
             return got
@@ -55299,7 +55885,6 @@ class Mascot:
             return None
         try:
             im = Image.open(p).convert("RGBA")
-            h = int(self.ROOM_FIG * self._room_k() * self.ROOM_SIZE.get(slot, 1.0))
             # 흰 테두리 — 방 칸에 그림을 깔면 캐릭터가 묻혀서 두른다.
             # **두 배 크기에서 만들고 내려온다.** 최종 크기에서 알파를
             # 이분화하고 5픽셀 부풀리면 테두리 가장자리가 계단처럼 딱딱해
@@ -55336,10 +55921,10 @@ class Mascot:
                 line0 = line if (line and 0.2 < line < 0.95) else 0.72
                 strip = im.crop((0, int(h * line0), im.width, h))
                 bb2 = strip.split()[3].getbbox()
-                self._room_dxc[(slot, tag, f9)] = (
+                self._room_dxc[(slot, tag, f9, h)] = (
                     round(im.width / 2 - (bb2[0] + bb2[2]) / 2) if bb2 else 0)
             except Exception:
-                self._room_dxc[(slot, tag, f9)] = 0
+                self._room_dxc[(slot, tag, f9, h)] = 0
         except Exception:
             self._room_art_bad[slot] = time.time()
             return None
@@ -55386,7 +55971,7 @@ class Mascot:
         된다. 그래서 상한은 한 화면 몫보다 넉넉해야 한다 — 40 이던 것이
         모자랐다 (카드 9 + '모두 보기' 캡슐 17 + 띠·뽀모 사진).
 
-        세 곳(_room_img · _room_mini · _seat_photo)이 이 표를 나눠 쓰므로
+        두 곳(_room_img · _seat_photo)이 이 표를 나눠 쓰므로
         상한도 여기 한 곳에 둔다 (지뢰 55).
         """
         c9 = self._room_img_cache
@@ -55403,7 +55988,7 @@ class Mascot:
         옛 배포본만 예전처럼 통짜로 위아래로 흔든다.
         """
         f9 = self._slot_form(slot)
-        k = (slot, tag, f9)
+        k = (slot, tag, f9, self._room_fig_h(slot))
         got = self._cache_touch(self._room_img_cache, k)
         if got is not None:
             return got
@@ -55425,10 +56010,58 @@ class Mascot:
         self._room_img_cache[k] = pair
         return pair
 
+    def _room_fig_h(self, slot):
+        """칸에 앉은 그림의 높이(px) — 칸 배율(_room_card_k)을 따라 같이 커지고 준다."""
+        k = getattr(self, "_room_card_k", None) or self._room_k()
+        return max(24, int(self.ROOM_FIG * k * self.ROOM_SIZE.get(slot, 1.0)))
+
     def _room_breath_amp(self, slot):
         """홈 카드의 숨쉬기 진폭 (px). 그림 높이에 비례한다."""
-        return max(1, min(3, int(round(2.2 * self._room_k()
-                                       * self.ROOM_SIZE.get(slot, 1.0)))))
+        return max(1, min(3, int(round(self._room_fig_h(slot) * 0.0196))))
+
+    def _room_stage_img(self, w, h, r, sh, col, floor, pic):
+        """칸 바탕 한 장 — 흰 카드 + 위쪽 무대(그 사람 색 또는 고른 그림) + 바닥 띠.
+
+        한 장으로 구워야 이음매가 없다. 무대는 흰 테 2px 안쪽에 앉는다.
+        """
+        w, h, sh = int(w), int(h), int(sh)
+        key = ("stage", w, h, int(r), sh, col, floor, id(pic) if pic is not None else 0)
+        c9 = self._room_stage_cache
+        got = self._cache_touch(c9, key)
+        if got is not None:
+            return got[0]
+        rgb = self._hex_rgb
+        card = _dk_dim("#ffffff")
+        im = Image.new("RGBA", (w, h), rgb(card) + (255,))
+        b = max(1, int(round(w / 120.0)))
+        iw, ih = w - 2 * b, sh - b
+        st = Image.new("RGBA", (iw, ih), rgb(_dk_dim(col)) + (255,))
+        src = getattr(pic, "_pil_src", None) if pic is not None else None
+        if src is not None:
+            st.alpha_composite(src.convert("RGBA").crop((b, b, b + iw, b + ih)))
+        fh = int(round(sh * 0.14))
+        ImageDraw.Draw(st).rectangle([0, ih - fh, iw, ih], fill=rgb(_dk_dim(floor)))
+        im.paste(st, (b, b), self._bd_round_mask(iw, ih, max(1, int(r) - b), bottom=False))
+        im.putalpha(self._bd_round_mask(w, h, int(r)))
+        ph = self._tkimg(im)
+        c9[key] = (ph, pic, w * h * 4)               # 고른 그림을 같이 붙들어 id 가 안 겹치게
+        while len(c9) > 4 and sum(v[2] for v in c9.values()) > 32000000:
+            c9.pop(next(iter(c9)), None)             # 용량 상한 (지뢰 42)
+        return ph
+
+    def _room_card_pic(self, p, slot, w, sh):
+        """그 사람이 고른 칸 그림 — 자를 때의 비율(230:248 칸)을 지켜 위쪽을 쓴다."""
+        w = int(w)
+        full = max(int(sh) + 2, int(w * self.ROOM_THUMB[1] / self.ROOM_THUMB[0] * 0.98))
+        if slot == self.char:
+            return self._room_deco_img("card", w, full)
+        cdh = str(p.get("cdh") or "")
+        if p.get("cd") and cdh:
+            self._safe("deco_peer", self._room_peer_save, slot, cdh, p.get("cd"))
+        elif cdh and not p.get("off") and self._room_peer_hashes().get(slot) != cdh:
+            # 해시는 새것인데 그림이 안 실려 왔다 — 청해서 받는다
+            self._safe("room_cdq", self._room_cd_ask, slot)
+        return self._room_peer_img(slot, cdh, w, full, 0) if cdh else None
 
     def _room_breath_img(self, slot, tag, d):
         """책상선 위만 d px 눌린 판 (캐시). 없으면 None.
@@ -55440,7 +56073,7 @@ class Mascot:
             got9 = self._room_img(slot, tag)
             return got9[0] if got9 else None
         f9 = self._slot_form(slot)
-        key = ("bre", slot, tag, f9, int(d))
+        key = ("bre", slot, tag, f9, int(d), self._room_fig_h(slot))
         got = self._cache_touch(self._room_bre_cache, key)
         if got is not None:
             return got
@@ -55476,37 +56109,13 @@ class Mascot:
         dpx = max(1.0, ih * float(self._room_deskline(slot) or 0.78))
         return d * max(0.0, 1.0 - hy / dpx)
 
-    def _room_mini_breath(self, slot, hpx, d):
-        """'모두 보기' 캡슐의 작은 그림 — 같은 방식으로 눌린 판."""
-        if d <= 0:
-            return self._room_mini(slot, hpx)
-        key = ("minib", slot, int(hpx), self._slot_form(slot), int(d))
-        got = self._room_bre_cache.get(key)
-        if got is not None:
-            return got
-        p = self._room_art_file(slot, "seat.png")
-        if p is None:
-            return None
-        try:
-            im = Image.open(p).convert("RGBA")
-            w2 = max(1, int(im.width * hpx / im.height))
-            im = im.resize((w2, int(hpx)), Image.LANCZOS)
-            got = ImageTk.PhotoImage(self._breath_squash(im, slot, int(d)))
-        except Exception:
-            return None
-        if len(self._room_bre_cache) > 160:
-            for k2 in list(self._room_bre_cache)[:80]:
-                self._room_bre_cache.pop(k2, None)
-        self._room_bre_cache[key] = got
-        return got
-
     def _room_head(self, slot, tag):
         """방 카드 그림에서 머리 자리 — (중심 x, 꼭대기 y, 반폭, 그림 폭, 높이).
 
         그림 왼쪽 위 기준 픽셀 좌표. 캐릭터마다 머리 위치가 달라 알파로
         잰다 — 맨 윗줄 언저리의 불투명 픽셀 띠가 곧 머리(머리카락)다.
         """
-        h = int(self.ROOM_FIG * self._room_k() * self.ROOM_SIZE.get(slot, 1.0))
+        h = self._room_fig_h(slot)
         key = (slot, tag, h, self._slot_form(slot))
         hit = self._room_head_cache.get(key)
         if hit is not None:
@@ -55623,38 +56232,28 @@ class Mascot:
 
     # ── 방 창 ───────────────────────────────────────────────────────────
     def _room_palette(self):
-        """방 배경은 내 캐릭터 테마색의 파스텔.
+        """홈의 색 — 내 캐릭터 색에서 뽑은 한 벌 (다른 창과 같은 표 · ux_tones).
 
-        보는 사람마다 자기 색의 방이 된다 — 도로롱은 분홍, 기뽀는 연두.
-        시간에 따라 밝기만 조금 달라진다 (작업일 기준이 아니라 시계 기준).
-        칸 색은 여기서 정하지 않는다 — 칸은 흰색에 가깝게 두고, 그 사람
-        테마색은 바닥과 테두리에만 쓴다.
+        보는 사람마다 자기 색의 방이 된다. 칸 안의 색은 그 사람 테마색이다.
         """
-        h = time.localtime().tm_hour
-        if 6 <= h < 17:                      # 낮 — 가장 밝게
-            d, ink, sub = 0.0, "#6f5460", "#a8919c"
-        elif 17 <= h < 20:                   # 저녁 — 조금 진하게
-            d, ink, sub = 0.022, "#6d4e58", "#a68b95"
-        else:                                # 밤 — 한 단계 더
-            d, ink, sub = 0.045, "#584a5c", "#96879a"
-        key = (self.char, int(d * 1000))
+        cd = self.card
+        key = (self.char, cd["fill"], cd["panel"], bool(self._glass))
         hit = self._room_pal_cache.get(key)
         if hit:
             return hit
-        p = self._room_pastel
-        # 배경은 칸보다 색기를 낮춘다 — 안 그러면 진한 테마색(멸종 #ba2028)
-        # 에서 벽이 눈에 띄게 붉어져 캐릭터가 묻힌다.
-        out = {"wall": GLASS_KEY if self._glass       # 유리 — 벽이 곧 유리
-               else p(self.char, 0.970 - d * 0.6, 0.35, 0.50),
-               "dot": None if self._glass             # 점 벽지는 안 찍는다
-               else p(self.char, 0.930 - d * 0.6, 0.35, 0.55),
-               "card": "#ffffff",   # 방(칸)은 흰색 — 테마색은 바닥 띠가 맡는다
-               "line": p(self.char, 0.920 - d, 0.35, 0.55),
-               # 하늘 뒤 띠 — 유리면 키 색 (모서리를 둥글게 잘라야 한다)
-               "bar": GLASS_KEY if self._glass
-               else p(self.char, 0.982 - d * 0.6, 0.30, 0.45),
-               "lamp": p(self.char, 0.870 - d, 0.45, 0.70),
-               "ink": ink, "sub": sub}
+        out = {"wall": GLASS_KEY if self._glass else cd["panel"],
+               "bar": GLASS_KEY if self._glass else cd["panel"],
+               "dot": None, "card": "#ffffff", "line": cd["line"],
+               "track": cd["track"], "soft": cd["soft"], "lamp": cd["fill"],
+               # 짙은 알약(이름표·마감·알림)과 그 위 글자 — 다크에서는 밝은 알약에
+               # 검은 글자로 뒤집는다 (안 그러면 흰 바탕에 흰 글자가 된다)
+               "pill": "#e6e6e7" if _DARK_ON else cd["text"],
+               "ptx": _DARK_BLACK if _DARK_ON else "#ffffff",
+               # 꺼진 단추 — 다크는 글자를 전부 희게 만들어서 못박아 둔다
+               "faint": _dk_keep("#77777a") if _DARK_ON
+               else self._mix(cd["sub"], "#ffffff", 0.45),
+               "on": cd["on"], "deep": cd["deep"], "ink": cd["text"],
+               "sub": cd["sub"]}
         if len(self._room_pal_cache) > 12:
             self._room_pal_cache = {}
         self._room_pal_cache[key] = out
@@ -55749,7 +56348,7 @@ class Mascot:
                      width=0 if strong else 1)
             cv.create_text(x0 + u(54), H - u(29), text=label,
                            font=self._uf(9, True),
-                           fill="#ffffff" if strong else cd["text"])
+                           fill=cd["on"] if strong else cd["text"])
             cv.tag_bind(cv.create_rectangle(x0, H - u(44), x0 + u(108),
                                             H - u(14), fill="", outline=""),
                         "<Button-1>", lambda e, f=fn: f())
@@ -55789,20 +56388,14 @@ class Mascot:
             self._say("환경설정에서 '같이 작업하는 방'을 켜 주세요", 4.0)
             return
         k = self._room_k()
-        cw = int(self.ROOM_CW * k)
-        n = max(1, len(self._room_seats()))
-        cols, rows, W, H = self._room_fit(
-            int(16 * k) * 2 + int(44 * k) * 2 + cw * self.ROOM_COLS, n)
-        self._room_cols, self._room_rows = cols, rows
+        W, H = self._room_open_size()
         self._room_size = (0, 0)
         win = tk.Toplevel(self.root)
         # 홈은 보통 창이다 — 다른 창을 누르면 그 뒤로 내려간다. 항상 위로
         # 걸어 두면 홈이 화면을 계속 차지해 오히려 걸리적거린다.
         win.title("같이 작업 중")
         win.resizable(True, True)
-        win.minsize(int(self.ROOM_CW * k) + int(20 * k),
-                    int((self.ROOM_TOP + self.ROOM_BOT) * k)
-                    + int(self.ROOM_CH * k))
+        win.minsize(int(560 * k), int(720 * k))
         win.configure(bg=self._room_palette()["wall"])
         try:
             win.iconphoto(False, self.tray_img) if getattr(
@@ -55906,7 +56499,7 @@ class Mascot:
         # 연출이 도는 동안은 개수만 열쇠에 넣는다 — 프레임마다 다시 그리되
         # 통째로 그리지는 않게 (연출은 _room_fx_draw 가 따로 그린다)
         ts = self._room_toast
-        return (tuple(who), self._room_pick, self._room_page,
+        return (tuple(who), self._room_pick,
                 str(getattr(self, "_room_team_ask", "") or ""),
                 self._room_view(), bool(self._room_menu_open),
                 bool(self._room_games_open), bool(self.us.get("room_mute")),
@@ -56300,7 +56893,7 @@ class Mascot:
         if cv is None or self.room_win is None:
             return
         key = self._room_key()
-        if key != self._room_key_last or not self._room_body:
+        if key != self._room_key_last or self._room_body is None:
             self._room_key_last = key
             self._room_bre_d = {}      # 칸이 새로 생기니 기록도 새로
             self._room_draw()
@@ -56312,20 +56905,16 @@ class Mascot:
             mode = ent[6] if len(ent) > 6 else "desk"
             hpx = ent[7] if len(ent) > 7 else 0
             try:
-                if mode in ("breath", "mini"):
+                if mode == "breath":
                     # 그림을 갈아 끼운다 — 자리는 붙박이다. 깊이가 정수라
                     # 한 주기에 몇 번뿐이고, 안 바뀌면 아무 일도 안 한다.
                     amp9 = self._room_breath_amp(slot)
-                    if mode == "mini":
-                        amp9 = max(1, amp9 - 1)     # 캡슐은 작으니 얕게
                     if sleeping:
                         amp9 = max(1, amp9 - 1)
                     d9 = self._breath_depth(now, amp9,
                                             self._breath_phase(slot))
                     if d9 != self._room_bre_d.get(item):
-                        img9 = (self._room_mini_breath(slot, hpx, d9)
-                                if mode == "mini"
-                                else self._room_breath_img(slot, pose, d9))
+                        img9 = self._room_breath_img(slot, pose, d9)
                         if img9 is not None:
                             cv.itemconfigure(item, image=img9)
                             self._room_bre_d[item] = d9
@@ -56343,7 +56932,7 @@ class Mascot:
                 q = next((r for r in self.room_people
                           if r.get("slot") == slot), None)
                 want = self._room_pose(q) if q else pose
-                if want != pose and pose != "mini":
+                if want != pose:
                     got = self._room_img(slot, want)
                     if got:
                         cv.itemconfigure(item, image=got[0])
@@ -56353,7 +56942,7 @@ class Mascot:
                         self._room_body[i] = (item, desk_item, slot, base,
                                               sleeping, want, mode, hpx)
             except Exception:
-                self._room_body = []
+                self._room_body = None      # 통째로 다시 그린다
                 return
         if self._room_poke is not None or self._room_pfx:
             self._safe("room_poke", self._room_poke_tick, cv, now)
@@ -56366,7 +56955,7 @@ class Mascot:
                                     int(bx1 - bx0), int(by1 - by0),
                                     col2, now,
                                     int(sb9[6]) if len(sb9) > 6 else 0,
-                                    bool(sb9[7]) if len(sb9) > 7 else True)
+                                    sb9[7] if len(sb9) > 7 else True)
             cv.delete("songmq")
             if got_mq is not None:
                 cv.create_image(int(bx0), int(by0), image=got_mq,
@@ -56381,7 +56970,7 @@ class Mascot:
                 lambda: self._mq_bubble(
                     mb[4], int(mb[2] - mb[0]), int(mb[3] - mb[1]), mb[5],
                     now, pt=int(mb[6]) if len(mb) > 6 else 0, body=False,
-                    bold=bool(mb[7]) if len(mb) > 7 else True,
+                    bold=mb[7] if len(mb) > 7 else True,
                     padl=int(mb[8]) if len(mb) > 8 else 0))
             cv.delete("msgmq")
             if got_mm:
@@ -56398,8 +56987,6 @@ class Mascot:
             except Exception:
                 continue
             kk2 = getattr(self, "_room_card_k", None) or self._room_k()
-            if self._room_view() == 1:
-                kk2 = self._room_k() * 0.5   # 캡슐은 작으니 음표도 소박하게
             ph2 = hash(slot) % 5
             for j2, (dx2, sp) in enumerate(((-46, 1.0), (44, 1.35))):
                 yy2 = base - 72 * kk2 - ((now * 14 * sp + ph2 * 9 + j2 * 23)
@@ -56413,8 +57000,6 @@ class Mascot:
         cv.delete("glit")
         if self._room_goal_done and not self._room_moving():
             kk = getattr(self, "_room_card_k", None) or self._room_k()
-            if self._room_view() == 1:
-                kk = self._room_k() * 0.5    # 캡슐 크기에 맞춰 반짝이도 작게
             for ent in self._room_body:
                 item, slot, base = ent[0], ent[2], ent[3]
                 try:
@@ -56784,55 +57369,15 @@ class Mascot:
         cv.create_text(x, y, text=text, font=font, fill=fill, anchor=anchor,
                        tags=tags)
 
-    def _soft_gauge(self, cv, x0, y0, x1, y1, r, col, frac, edge,
-                    tags="dyn"):
-        """게이지 한 장 — 바탕·테두리·그라데이션 채움을 같이 굽는다.
-
-        채움과 바탕을 따로 그리면 이음매에 흰 틈이 생긴다 (제보).
-        한 그림이면 틈이 있을 수 없다. 채움 비율은 1% 단위로 묶어 캐시.
-        """
-        w = max(4, int(x1 - x0))
-        h = max(2, int(y1 - y0))
-        fr = max(0.0, min(1.0, frac))
-        fq = int(round(fr * 100))
-        key = ("gauge", w, h, col, edge, fq)
-        ph = self._soft_cache.get(key)
-        if ph is None:
-            S = 4
-
-            def hx(c):
-                return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
-
-            im = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
-            dr = ImageDraw.Draw(im)
-            dr.rounded_rectangle([0, 0, w * S - 1, h * S - 1],
-                                 radius=int(r * S), fill="#ffffff",
-                                 outline=edge, width=S)
-            fw = int(w * S * fq / 100)
-            if fw > 2:
-                c1, c2 = hx(self._tint(col, 0.55)), hx(self._shade(col, 0.12))
-                fill = Image.new("RGBA", (fw, h * S), (0, 0, 0, 0))
-                fd = ImageDraw.Draw(fill)
-                for xx in range(fw):       # 왼쪽 연함 → 오른쪽 진함
-                    t = xx / max(1, fw - 1)
-                    fd.line([(xx, 0), (xx, h * S)],
-                            fill=tuple(int(c1[i] + (c2[i] - c1[i]) * t)
-                                       for i in range(3)) + (255,))
-                # 채움 자체를 둥근 알약으로 — 끝이 각지지 않는다
-                rr2 = max(1, min(int(r * S), fw // 2, h * S // 2))
-                fmask = Image.new("L", (w * S, h * S), 0)
-                ImageDraw.Draw(fmask).rounded_rectangle(
-                    [0, 0, fw - 1, h * S - 1], radius=rr2, fill=255)
-                fill_full = Image.new("RGBA", (w * S, h * S), (0, 0, 0, 0))
-                fill_full.paste(fill, (0, 0))
-                im.paste(fill_full, (0, 0), fmask)
-            im = im.resize((w, h), Image.LANCZOS)
-            ph = ImageTk.PhotoImage(im)
-            if len(self._soft_cache) > 300:
-                for k2 in list(self._soft_cache)[:150]:
-                    self._soft_cache.pop(k2, None)
-            self._soft_cache[key] = ph
-        cv.create_image(int(x0), int(y0), image=ph, anchor="nw", tags=tags)
+    def _soft_gauge(self, cv, x0, y0, x1, y1, r, col, frac, track, tags="dyn"):
+        """진행 막대 한 장 — 바탕과 채움을 같이 굽는다 (이음매에 틈이 없다).
+        채움 비율은 1% 단위로 묶어 캐시한다."""
+        w, h = max(4, int(x1 - x0)), max(2, int(round(y1 - y0)))
+        fq = int(round(max(0.0, min(1.0, frac)) * 100))
+        fw = 0 if fq <= 0 else max(h, int(round(w * fq / 100.0)))
+        ph = self._bar_img(w, h, fw, _dk(track), _dk(col), _dk("#ffffff"))
+        if ph is not None:
+            cv.create_image(int(x0), int(y0), image=ph, anchor="nw", tags=tags)
 
     def _card_shadow(self, cv, x0, y0, x1, y1, r, tags="dyn"):
         """카드 밑 부드러운 그림자 — 같은 크기 카드는 한 장을 같이 쓴다."""
@@ -57062,31 +57607,6 @@ class Mascot:
                 im.paste(stamp, (xx, yy), stamp)
         return ImageTk.PhotoImage(im)
 
-    def _moon_img(self, px):
-        """작은 초승달 — 말풍선 앞에 붙이는 그림 (이모지 글자 대신).
-
-        네 배로 그려 줄여서 가장자리가 매끈하다. 크기별로 캐시한다.
-        """
-        px = max(8, int(px))
-        got = self._soft_cache.get(("moon", px))
-        if got is not None:
-            return got
-        S = 4
-        n = px * S
-        im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        d.ellipse([0, 0, n - 1, n - 1], fill=(250, 204, 76, 255))
-        # 오른쪽 위를 투명으로 파내 초승달로 (알파를 그대로 덮어쓴다)
-        off = n * 0.34
-        d.ellipse([off, -n * 0.10, off + n, n * 0.90], fill=(0, 0, 0, 0))
-        im = im.resize((px, px), Image.LANCZOS)
-        got = ImageTk.PhotoImage(im)
-        if len(self._soft_cache) > 300:          # 상한 (지뢰 18)
-            for k2 in list(self._soft_cache)[:150]:
-                self._soft_cache.pop(k2, None)
-        self._soft_cache[("moon", px)] = got
-        return got
-
     def _room_bgc_make(self, ct, cb, ang, w, h):
         """직접 고른 배경 그라데이션 한 장 — ang(도) 180 = 위→아래.
 
@@ -57117,27 +57637,13 @@ class Mascot:
         # 처음 만들 때 준 값에서 안 변한다).
         W = cv.winfo_width() or int(cv["width"])
         H = cv.winfo_height() or int(cv["height"])
+        if W < 20 or H < 20:
+            return
         people = self._room_seats()
-        # 타이틀 띠 높이 — 카드 묶음의 위·아래 여백을 똑같이 맞추고, 남는
-        # 세로 공간은 띠가 흡수한다 (하늘 그림이 더 크게 보인다).
-        base_top = int(self.ROOM_TOP * k)
-        cols0 = max(1, self._room_cols)
-        page_n0 = max(1, min(self.ROOM_PAGE,
-                             cols0 * max(1, self._room_rows)))
-        rows0 = max(1, -(-max(1, min(len(people), page_n0)) // cols0))
-        gap0 = int(16 * k)
-        slack = (H - int(self.ROOM_BOT * k) - base_top
-                 - rows0 * int(self.ROOM_CH * k)
-                 - 2 * gap0)
-        ratio = self._sky_src_ratio()
-        if ratio:                     # 그림 하늘 — 원본 비율 그대로 다 보이게
-            cap = min(int(W * ratio), int(base_top * 3.4))
-        else:
-            cap = int(base_top * 1.9)
-        top = min(base_top + max(0, slack), cap)
-        self._room_top_px = top
-        # 안 변하는 것(벽지 점 500여 개)을 매 프레임 다시 그리면 한 프레임이
-        # 25ms를 넘는다. 배경은 한 번만 그리고 움직이는 것만 지웠다 그린다.
+        on, off = self._room_split(people)
+        L = self._room_plan(W, H, len(on), len(off), k)
+        top = self._room_top_px = L["top"]
+        # 안 변하는 것(배경 그림·색)은 한 번만 그리고 움직이는 것만 지웠다 그린다
         mode = self._room_bg_mode()
         bgc1 = str(self.us.get("room_bgc1") or "")
         bgc2 = str(self.us.get("room_bgc2") or "")
@@ -57177,612 +57683,399 @@ class Mascot:
                     (255, 255, 255, min(255, wash * 255 // 100))))
                 cv.create_image(0, top, image=self._room_wash_img,
                                 anchor="nw", tags="bg")
-            if not drawn:
-                step = max(8, int(26 * k))
-                # 한 장으로 굽는다 — 점을 따로 얹으면 항목이 1100개가 넘어
-                # 숨쉬기 한 번에 화면을 다시 칠하는 값이 두 배가 된다.
-                self._room_dots = self._safe_str(
-                    self._room_dots_img, W, max(1, H - top), step,
-                    P["dot"], top) or None
-                if self._room_dots:
-                    cv.create_image(0, top, image=self._room_dots,
-                                    anchor="nw", tags="bg")
-                else:                       # 만들기 실패 — 예전 방식으로
-                    for yy in range(top, H, step):
-                        for xx in range((step // 2) if (yy // step) % 2 else 0,
-                                        W, step):
-                            self._oval(cv, xx, yy, xx + 3, yy + 3,
-                                       fill=P["dot"], width=0, tags="bg")
+            self._room_bg_drawn = drawn
             cv.create_rectangle(0, 0, W, top, fill=P["bar"], width=0,
                                 tags="bg")
-            if not drawn:
-                # 경계선은 점 벽지에서만 — 색·그림 배경 위에는 흰 띠로 보인다
-                cv.create_line(0, top, W, top, fill=P["line"], width=2,
-                               tags="bg")
         else:
             cv.delete("dyn")
-        # 위쪽 줄 — 타이틀 띠는 시간대별 하늘이 된다 (방 안은 그대로)
-        mid = top / 2
-        period = self._sky_period()
-        self._safe("room_sky", self._room_sky_draw, cv, W, top, k, period)
-        ink2, sub2 = self.SKY[period][1], self.SKY[period][2]
-        self._room_cal_btn = None    # 달력 아이콘은 내 칸에서 그린다
-        # 하늘 밝기를 실측해 글자색을 고른다 — 어두운 하늘엔 흰 글자,
-        # 밝은 하늘엔 어두운 글자 (테두리 없이 색으로만)
-        lum = getattr(self, "_sky_lum", None)
-        if lum is not None:
-            # 문턱 170: 실측 — 아침 214·낮 200(어두운 글자) /
-            # 저녁 148·새벽 115·밤 54(흰 글자). 노을도 밝은 글자로.
-            ink2 = "#ffffff" if lum < 170 else "#463f56"
-            sub2 = "#efeaf6" if lum < 170 else "#6e6880"
-        cv.create_text(28 * k, mid - 9 * k, anchor="w", text="HOME",
-                       font=self._uf(13, True), fill=ink2, tags="dyn")
-        live = time.time() - (self.room_net.ok_at if self.room_net else 0)
-        on = sum(1 for q in people if not q.get("off"))
-        # 왜 안 되는지 여기서 바로 보이게. 지금까지는 RoomNet 이 오류를
-        # 들고만 있고 아무 데도 안 보여 줘서, 친구 화면에서는 '다들 안 켰네'
-        # 로만 보였다 (사가가 방에 못 붙는데도 그 이유를 알 수 없었다).
-        sub = "총 %d명  ·  %s" % (len(people), self._room_state_text(on, live))
-        cv.create_text(28 * k, mid + 11 * k, anchor="w", text=sub,
-                       font=self._uf(9), fill=sub2, tags="dyn")
-        # 표시줄 없는 창(유리) — 오른쪽 위, 조금 안쪽에 작게 (요청)
-        self._chrome_draw(self.room_win, cv, W - 24 * k, 15 * k, dir=-1,
-                          r=7 * k)
-        # 방 번호표는 평소엔 안 띄운다 (하늘을 가리고, 평소엔 쓸 일이
-        # 없다). 통신이 이상할 때는 숫자 줄에 방 번호가 이미 들어 있어서
-        # 그때만 자연히 보인다 (지뢰 51의 진단 경로는 그대로 산다).
-        # '오늘 다 같이'는 **지금 타이머를 켜 둔 사람**의 오늘치만 더한다
-        # (요청). 껐다 나간 사람의 시간은 그 사람 칸에는 마지막 모습으로
-        # 남지만 합계에는 안 넣는다 — 06시가 지나면 실제로 켜 둔 사람들의
-        # 오늘 작업 시간만 보이게. off(=아직 안 켰어요/꺼짐)를 뺀다.
-        # (위 'on' 이 접속 수를 세는 것과 같은 기준이다.)
-        tot = sum(int(q.get("t") or 0) for q in people if not q.get("off"))
-        # 다 같이 이만큼을 채우면 카드마다 캐릭터 옆에 반짝이가 돈다.
-        # 사람이 늘어난 만큼 목표도 올린다 (24 → 40시간).
-        self._room_goal_done = tot >= self.ROOM_GOAL_MIN
-        nums = self._safe_str(self._room_numbers, on, live)
-        if nums:
-            # 진단 줄은 이상할수록 길어진다 — 판 폭에 맞을 때까지 글자를
-            # 줄인다. 안 그러면 창 오른쪽 밖으로 삐져나간다 (실측).
-            fnum = self._uf(8)
-            avail = 196 * k
-            for size in range(8, 4, -1):
-                fnum = self._uf(size)
-                if self._room_tw(cv, nums, fnum) <= avail:
-                    break
-            self._rr(cv, W - 216 * k, mid - 14 * k, W - 12 * k, mid + 14 * k,
-                     12 * k, fill="#ffffff", outline=P["line"], width=1)
-            cv.create_text(W - 114 * k, mid, anchor="center", text=nums,
-                           font=fnum, fill=P["sub"], tags="dyn",
-                           width=int(avail))
-        else:
-            # 흰 라운드 판 — 하늘이 어두운 시간대에도 시간이 또렷하게
-            self._rr(cv, W - 216 * k, mid - 25 * k, W - 12 * k, mid + 22 * k,
-                     14 * k, fill="#ffffff", outline=P["line"], width=1)
-            cv.create_text(W - 114 * k, mid - 10 * k, anchor="center",
-                           text="오늘 다 같이  %d시간 %d분"
-                           % (tot // 60, tot % 60),
-                           font=self._uf(10, True), fill=P["ink"], tags="dyn")
-            if self._room_goal_done:
-                # 목표를 채웠다 — 초록 동그라미에 체크. 글자(✓)가 아니라
-                # 선으로 그린다 (이모지는 Tk 에서 컴퓨터마다 다르다).
-                ccx, ccy = W - 216 * k + 2 * k, mid - 25 * k + 2 * k
-                cr = 9 * k
-                self._oval(cv, ccx - cr, ccy - cr, ccx + cr, ccy + cr,
-                           fill="#7fc98f", outline="#ffffff",
-                           width=max(1, int(2 * k)), tags="dyn")
-                self._line_soft(cv, ccx - 4 * k, ccy, ccx - 1 * k, ccy + 3.2 * k,
-                                ccx + 4.4 * k, ccy - 3.4 * k,
-                                fill="#ffffff", width=max(2, int(2.4 * k)),
-                                capstyle="round", joinstyle="round",
-                                tags="dyn")
-            gx0, gx1 = W - 204 * k, W - 24 * k
-            gy = mid + 9 * k
-            goal = self.ROOM_GOAL_MIN     # 다 같이 채우는 목표
-            frac = min(1.0, tot / goal)
-            # 시간대별 테마색 그라데이션 (왼쪽 연함 → 오른쪽 진함)
-            gcol = self.SKY_BAR.get(period, "#f2a05a")
-            self._safe("soft_btn", self._soft_gauge, cv, gx0, gy - 5 * k,
-                       gx1, gy + 5 * k, 5 * k, gcol, frac, P["line"])
-        # 모두의 플레이리스트 — '오늘 다 같이' 왼쪽의 ♪ 동그라미
-        pbx, pbr = W - 234 * k, 14 * k
-        on_pl = bool(getattr(self, "_pl_on", False))
-        mine2 = self._room_tone(self.char)
-        # 'ui' 표가 붙은 것은 스티커 위로 올라간다 (아래 _stk_draw 뒤)
-        self._safe("soft_btn", self._soft_dot, cv, pbx, mid, pbr,
-                   mine2 if on_pl else "#ffffff",
-                   outline=P["line"], width=1, shadow=True,
-                   tags=("dyn", "ui"))
-        cv.create_text(pbx, mid, text="♪", font=self._uf(12, True),
-                       fill=("#ffffff" if on_pl else P["ink"]),
-                       tags=("dyn", "ui"))
-        self._pl_btn = (pbx - pbr - 3 * k, mid - pbr - 3 * k,
-                        pbx + pbr + 3 * k, mid + pbr + 3 * k)
-        # 사람들
-        cw, chh = int(self.ROOM_CW * k), int(self.ROOM_CH * k)
+        # 누를 자리는 **그리기 전에 통째로** 비운다 — 보기를 바꿨을 때 옛 자리가
+        # 남으면 엉뚱한 곳이 눌린다 (지뢰 87)
         self._room_hit = []
         self._room_body = []
         self._room_bre_d = {}
-        self._room_msg_boxes = {}    # 말풍선 마퀴 자리 (카드 모드에서도)
-        self._room_cal_btns = {}; self._room_board_btns = {}
+        self._room_msg_boxes = {}
+        self._room_cal_btns = {}
+        self._room_board_btns = {}
         self._room_song_hits = {}
         self._room_song_box = {}
         self._room_song_slots = set()
-        # 목표 말풍선 자리도 **여기서 비운다.** 한쪽 경로에서만 비우면
-        # 보기를 바꿨을 때 옛 자리가 남아 엉뚱한 곳이 눌린다 —
-        # `_room_inbox_hit` 이 실제로 그 상태였다.
         self._goal_hits = {}
         self._due_hits = {}
         self._goal_act = None
-        self._room_team_hit = []     # '같작업' 배지 (두 경로 모두에서 비운다)
-        cols = max(1, self._room_cols)
-        # 사람이 많아지면 페이지로 나눈다 — 첫 페이지 9명, 화살표로 넘김.
-        # '모두에게'는 서버가 방 전체에 돌리므로 페이지와 무관하게 다 간다.
-        allp = people
-        # 한 페이지 = 기본 9명. 화면이 짧아 줄이 모자라면 그만큼 줄인다.
-        page_n = max(1, min(self.ROOM_PAGE,
-                            cols * max(1, self._room_rows)))
-        pages = max(1, -(-len(allp) // page_n))
-        self._room_page = max(0, min(getattr(self, "_room_page", 0),
-                                     pages - 1))
-        people = allp[self._room_page * page_n:
-                      (self._room_page + 1) * page_n]
-        self._room_pages = pages
-        view = self._room_view()
-        self._room_card_k = k
-        if view == 1:
-            # 심플 모드 — 전원을 캡슐 목록으로. 페이지 없음.
-            self._room_pages = 1
-            self._room_page = 0
-            self._room_page_btn = []
+        self._room_team_hit = []
+        self._room_inbox_hit = None
+        self._room_inbox_card = None
+        self._room_cal_btn = None
+        self._room_tips = []
+        self._room_card_k = L["kc"]
+        # 하늘 띠 — 시간대마다 다른 그림
+        period = self._sky_period()
+        self._safe("room_sky", self._room_sky_draw, cv, W, top, k, period)
+        self._safe("room_head", self._room_top_draw, cv, W, P, k, L, on, period)
+        if self._room_view() == 1:
             self._safe("room_simple", self._room_simple_draw,
-                       cv, W, H, P, k, allp, top)
-            self._safe("stk_room", self._stk_draw, cv, "room", W, H)
-            self._safe("stk_z", cv.tag_raise, "ui")
-            self._room_bar(cv, W, H, P, k, allp)
-            self._safe("inbox_panel", self._room_inbox_draw, cv, W, H, P, k)
-            self._safe("pl_panel", self._room_pl_draw, cv, W, H, P, k)
-            self._safe("team_ask", self._room_team_ask_draw, cv, k)
-            return
-        kc = k                       # 카드에 쓰는 배율 (아래 단추는 k 그대로)
-        if view == 2:
-            # 전체 보기 — 카드를 줄여 전원을 한 화면에 (요청). 페이지 없음.
-            self._room_pages = 1
-            self._room_page = 0
-            self._room_page_btn = []
-            people = allp
-            page_n = max(1, len(allp))
-            Hf = cv.winfo_height() or int(self.room_win.winfo_height())
-            f2, cols, _r2 = self._room_full_fit(
-                page_n,
-                max(80, W - int(16 * k)),
-                max(80, Hf - int(self.ROOM_BOT * k) - top - int(26 * k)), k)
-            kc = k * f2
-            cw, chh = int(self.ROOM_CW * kc), int(self.ROOM_CH * kc)
-            # 마지막 줄이 덜 차면 빈 칸을 그려 채운다 — 한 자리만 뻥
-            # 뚫려 있으면 배치가 깨져 보인다 (제보)
-            page_n = cols * max(1, -(-page_n // cols))
-        self._room_card_k = kc
-        left = max(int(8 * k), (W - cols * cw) // 2)
-        # 세로도 가운데로 — 창이 칸보다 높으면 위에 딱 붙어 휑했다.
-        # 아래 단추 줄(126k)을 뺀 나머지 공간의 한가운데에 놓는다.
-        H2 = cv.winfo_height() or int(self.room_win.winfo_height())
-        rows_used = max(1, -(-len(people) // cols))
-        # 타이틀 띠 바로 밑에 첫 줄이 붙으면 말풍선이 하늘에 닿는다 —
-        # 최소 간격을 두고, 남는 공간이 있으면 그 안에서 가운데로.
-        gap = int(16 * kc)
-        # 페이지마다 배치가 같도록 줄 수는 '가득 찬 페이지' 기준으로 —
-        # 2페이지에 몇 명 없어도 1페이지와 같은 자리에 그려진다
-        rows_used = max(1, -(-page_n // cols))
-        # 위·아래 여백이 똑같도록 남는 공간을 반씩 — 카드 묶음이 정중앙에
-        voff = gap + max(0, (H2 - int(self.ROOM_BOT * k) - top - 2 * gap
-                             - rows_used * chh) // 2)
-        if view == 2:                # 전체 보기는 위쪽부터 (아래가 남게)
-            voff = gap
-        self._room_voff = voff
-        for i, p in enumerate(people):
-            cx0 = left + (i % cols) * cw
-            cy0 = top + voff + (i // cols) * chh
-            self._room_one(cv, p, cx0, cy0, cw, chh, P, kc)
-        # 빈 칸도 아홉 칸을 다 채운다 — 흰 판만 두면 허전하니 바닥 띠와
-        # 빈 이름표까지 얹어 "빈 방"처럼 보이게 한다.
-        used = len(people)
-        mut = "#b9a7b4"                       # 중립 모브 (벽지와 어울림)
-        for i in range(used, page_n):
-            cx0 = left + (i % cols) * cw
-            cy0 = top + voff + (i // cols) * chh
-            ex0, ey0 = cx0 + 8 * kc, cy0 + 6 * kc
-            ex1, ey1 = cx0 + cw - 8 * kc, cy0 + chh - 16 * kc
-            self._safe("soft_btn", self._card_shadow, cv, ex0, ey0, ex1, ey1,
-                       18 * kc)
-            self._rr(cv, ex0, ey0, ex1, ey1, 18 * kc, fill=P["card"], width=0)
-            floor_e = ey1 - 74 * kc
-            self._rr(cv, ex0, floor_e, ex1, ey1, 18 * kc,
-                     fill=self._tint(mut, 0.78), width=0)
-            cv.create_rectangle(ex0, floor_e, ex1, floor_e + 14 * kc,
-                                fill=self._tint(mut, 0.78), width=0,
-                                tags="dyn")
-            if not self._glass:          # 유리 — 칸 테두리 없이 (요청)
-                self._rr(cv, ex0, ey0, ex1, ey1, 18 * kc, fill="",
-                         outline=P["line"], width=2)
-            ecx = (ex0 + ex1) / 2
-            self._rr_soft(cv, ecx - 26 * kc, floor_e - 12 * kc,
-                          ecx + 26 * kc, floor_e + 12 * kc, 12 * kc,
-                          fill="#ffffff", outline=self._tint(mut, 0.4),
-                          width=2)
-            cv.create_text(ecx, floor_e, text="···",
-                           font=self._uf(9, True),
-                           fill=self._tint(mut, 0.15), tags="dyn")
+                       cv, W, H, P, k, people, L)
+        else:
+            self._safe("room_cards", self._room_cards_draw, cv, W, P, k, L, on)
+            self._safe("room_shelf", self._room_shelf_draw, cv, W, P, k, L, off)
         # 유리 — 카드 그림자를 뒤 유리 판에 진짜 반투명으로 (요청)
         self._safe("glass_shadow", self._room_shadows_push)
-        # 스티커는 카드·타이틀바 위, **아이콘 아래**. 칸이나 하늘은 가려도
-        # 되지만 누를 것을 가리면 안 된다 (제보). 아래 단추 줄은 뒤에
-        # 그려서 자연히 위에 오고, 먼저 그려진 아이콘('ui' 표)은 여기서
-        # 통째로 올린다.
+        # 스티커는 카드·하늘 위, **아이콘 아래**. 칸이나 하늘은 가려도 되지만
+        # 누를 것을 가리면 안 된다 (제보) — 'ui' 표가 붙은 것은 도로 올린다.
         self._safe("stk_room", self._stk_draw, cv, "room", W, H)
         self._safe("stk_z", cv.tag_raise, "ui")
-        # 보낼 상대 찾기는 전체 명단으로 — 고른 사람이 다른 페이지에 있어도
-        self._room_bar(cv, W, H, P, k, allp)
-        # 페이지 화살표 — 카드 그리드 오른쪽·왼쪽 가운데
-        self._room_page_btn = []
-        if pages > 1 and view != 2:      # 전체 보기는 한 장뿐 — 화살표 없음
-            ay = top + voff + rows_used * chh / 2
-            bw2 = 34 * k
-            for dxn, label, on in ((1, "▶", self._room_page < pages - 1),
-                                   (-1, "◀", self._room_page > 0)):
-                if not on:
-                    continue
-                ax = (W - 10 * k - bw2) if dxn > 0 else 10 * k
-                self._safe("soft_btn", self._soft_dot, cv, ax + bw2 / 2, ay,
-                           bw2 / 2, "#ffffff", outline=P["line"], width=2,
-                           shadow=True)
-                cv.create_text(ax + bw2 / 2, ay, text=label,
-                               font=self._uf(9, True), fill=P["sub"],
-                               tags="dyn")
-                self._room_page_btn.append(
-                    ((ax, ay - bw2 / 2, ax + bw2, ay + bw2 / 2), dxn))
-            self._gtext(cv, W / 2, H - 16 * k,
-                           text="%d / %d" % (self._room_page + 1, pages),
-                           font=self._uf(8), fill=P["sub"], tags="dyn")
+        self._safe("room_bar", self._room_bar, cv, W, H, P, k, people, L)
         # 목록은 맨 나중에 — 카드·단추 위에 덮여야 한다
         self._safe("inbox_panel", self._room_inbox_draw, cv, W, H, P, k)
         self._safe("pl_panel", self._room_pl_draw, cv, W, H, P, k)
         self._safe("team_ask", self._room_team_ask_draw, cv, k)
 
-    def _room_cap_bg(self, slot, col, w, h, r):
-        """캡슐 바탕 — 왼쪽은 테마색, 가운데부터 방 이미지로 녹아든다.
+    def _room_top_draw(self, cv, W, P, k, L, on, period):
+        """하늘 위의 '홈' 이름표·창 단추와, 하늘에 걸친 요약 카드."""
+        F = self._room_px
+        ui = ("dyn", "ui")
+        # 이름표 — 하늘이 밝든 어둡든 읽히게 제 바탕을 갖는다
+        x, y = 24 * k, 31 * k
+        f = F(18, k, 2)
+        w = self._room_tw(cv, "홈", f)
+        self._rr_soft(cv, x, y - 17 * k, x + w + 28 * k, y + 17 * k, 11 * k,
+                      fill=P["pill"], tags=ui)
+        cv.create_text(x + 14 * k + w / 2, y, text="홈", font=f, fill=P["ptx"],
+                       tags=ui)
+        right = W - 14 * k
+        if getattr(self.room_win, "_chrome", None):
+            r = 8 * k
+            wb = 3 * 2 * r + 2 * self._ui(8) + 20 * k
+            self._rr_soft(cv, right - wb, y - 15 * k, right, y + 15 * k, 10 * k,
+                          fill=P["card"], tags=ui)
+            self._chrome_draw(self.room_win, cv, right - 10 * k - r, y, dir=-1,
+                              r=r, tags=ui, ink=P["ink"])   # 흰 판 위라 유리색이 아니다
+            right -= wb + 8 * k
+        # 모두의 플레이리스트 — 창 단추 왼쪽의 음표
+        on_pl = bool(getattr(self, "_pl_on", False))
+        b = 30 * k
+        self._rr_soft(cv, right - b, y - b / 2, right, y + b / 2, 10 * k,
+                      fill=P["lamp"] if on_pl else P["card"], tags=ui)
+        self._bd_ic(cv, "l_note", right - b / 2, y, 17 * k,
+                    P["on"] if on_pl else P["ink"], tags=ui)
+        self._pl_btn = (right - b - 2 * k, y - b / 2 - 2 * k, right + 2 * k,
+                        y + b / 2 + 2 * k)
+        self._room_tips.append(self._pl_btn + ("모두의 플레이리스트",))
+        tag9 = self._room_tag()          # 친구와 견주는 방 번호 (지뢰 51)
+        if tag9:
+            self._room_tips.append((x, y - 17 * k, x + w + 28 * k, y + 17 * k, tag9))
+        # 통신이 이상할 때만 그 사정을 이름표 옆에 (지뢰 51 — 화면에 남는 진단)
+        live = time.time() - (self.room_net.ok_at if self.room_net else 0)
+        st = self._room_state_text(len(on), live)
+        note = self._safe_str(self._room_numbers, len(on), live)
+        if st.startswith(("연결 안 됨", "홈 처리")) or (
+                not note and not st.endswith("접속 중") and st != "지금은 나만 있어요"):
+            note = st                    # 끊긴 것은 숫자보다 말로 먼저
+        if note:
+            x0 = x + w + 38 * k
+            avail = right - b - 10 * k - x0 - 24 * k
+            for px in (12, 11, 10, 9, 8):
+                f = F(px, k, True)
+                if self._room_tw(cv, note, f) <= avail:
+                    break
+            tw = min(avail, self._room_tw(cv, note, f))
+            self._rr_soft(cv, x0, y - 14 * k, x0 + tw + 24 * k, y + 14 * k,
+                          10 * k, fill=P["card"], tags="dyn")
+            cv.create_text(x0 + 12 * k, y, anchor="w", text=note, font=f,
+                           fill=P["sub"], tags="dyn")
+        # ── 요약 카드 ──
+        x0, x1, y0, y1 = L["pad"], W - L["pad"], L["s0"], L["s1"]
+        self._card_shadow(cv, x0, y0, x1, y1, 16 * k)
+        self._rr_soft(cv, x0, y0, x1, y1, 16 * k, fill=P["card"])
+        ya, yb = y0 + 22 * k, y0 + 47 * k
+        fs, fb = F(12, k, True), F(21, k, 2)
+        cv.create_text(x0 + 20 * k, ya, anchor="w", text="지금 함께", font=fs,
+                       fill=P["sub"], tags="dyn")
+        cv.create_text(x0 + 20 * k, yb, anchor="w", text="%d명" % len(on),
+                       font=fb, fill=P["ink"], tags="dyn")
+        xl = x0 + 86 * k
+        cv.create_line(xl, y0 + 18 * k, xl, y1 - 18 * k, fill=P["line"],
+                       width=max(1, int(1.5 * k)), tags="dyn")
+        # 보기 전환 — 카드 / 목록
+        segw, segh = 98 * k, 40 * k
+        sx1 = x1 - 20 * k
+        sx0, sy0 = sx1 - segw, (y0 + y1) / 2 - segh / 2
+        self._rr_soft(cv, sx0, sy0, sx1, sy0 + segh, 12 * k, fill=P["track"])
+        v = self._room_view()
+        half = segw / 2
+        for i, name in enumerate(self.ROOM_VIEWS):
+            bx = sx0 + i * half
+            if i == v:
+                self._rr_soft(cv, bx + 3 * k, sy0 + 3 * k, bx + half - 3 * k,
+                              sy0 + segh - 3 * k, 10 * k, fill=P["card"])
+            cv.create_text(bx + half / 2, sy0 + segh / 2, text=name,
+                           font=F(13.5, k, True),
+                           fill=P["ink"] if i == v else P["sub"], tags="dyn")
+        # 누르는 자리는 **지금 아닌 쪽** 하나 — 누르면 그쪽으로 바뀐다
+        bx = sx0 + (1 - v) * half
+        self._room_all_btn = (bx, sy0, bx + half, sy0 + segh)
+        xr = sx0 - 18 * k
+        cv.create_line(xr, y0 + 18 * k, xr, y1 - 18 * k, fill=P["line"],
+                       width=max(1, int(1.5 * k)), tags="dyn")
+        # '오늘 다 같이'는 **지금 켜 둔 사람**의 오늘치만 더한다 (요청)
+        tot = sum(int(q.get("t") or 0) for q in on)
+        goal = self.ROOM_GOAL_MIN
+        self._room_goal_done = tot >= goal
+        gx0, gx1 = xl + 18 * k, xr - 18 * k
+        cv.create_text(gx0, ya, anchor="w", text="오늘 다 같이 그린 시간",
+                       font=fs, fill=P["sub"], tags="dyn")
+        if gx1 - gx0 > 250 * k:
+            cv.create_text(gx1, ya, anchor="e", text="목표 %d시간" % (goal // 60),
+                           font=fs, fill=P["sub"], tags="dyn")
+        big = "%d시간 %d분" % (tot // 60, tot % 60)
+        cv.create_text(gx0, yb, anchor="w", text=big, font=fb, fill=P["ink"],
+                       tags="dyn")
+        frac = min(1.0, tot / float(goal))
+        pc = "%d%%" % int(frac * 100)
+        fp = F(14, k, 2)
+        done = self._room_goal_done
+        pw = self._room_tw(cv, pc, fp)
+        cv.create_text(gx1, yb, anchor="e", text=pc, font=fp,
+                       fill="#2f8a50" if done else P["ink"], tags="dyn")
+        bx0 = gx0 + self._room_tw(cv, big, fb) + 14 * k
+        bx1 = gx1 - pw - 12 * k
+        if bx1 - bx0 > 24 * k:
+            self._soft_gauge(cv, bx0, yb - 5 * k, bx1, yb + 5 * k, 5 * k,
+                             "#6cc58a" if done else P["lamp"], frac, P["track"])
 
-        이미지가 없으면 테마색이 흰색으로 풀리는 그라데이션만 쓴다.
-        글자가 읽히게 이미지 쪽에는 흰색을 살짝 섞는다.
-        """
-        w, h = int(w), int(h)
-        if w < 8 or h < 8:
-            return None
-        if slot == self.char:
-            src = self._room_deco_path("card")
-        else:
-            src = os.path.join(self.state_dir,
-                               ".deco_%s.png" % self._slot_sane(slot))
-        try:
-            mt = os.path.getmtime(src)
-        except OSError:
-            mt = 0.0
-        key = ("capbg", slot, col, w, h, mt)
-        cache = self._room_deco_cache
-        if key in cache:
-            return cache[key]
+    def _room_sec(self, cv, x, y, text, k, P, cnt=None):
+        """칸 묶음의 제목. 배경 그림을 깔았으면 흰 바탕을 둘러 읽히게 한다."""
+        f, f2 = self._room_px(16, k, 2), self._room_px(14, k, True)
+        w = self._room_tw(cv, text, f)
+        w2 = (self._room_tw(cv, str(cnt), f2) + 6 * k) if cnt is not None else 0
+        if getattr(self, "_room_bg_drawn", False):
+            self._rr_soft(cv, x - 10 * k, y - 14 * k, x + w + w2 + 10 * k,
+                          y + 14 * k, 10 * k, fill=P["card"])
+        self._gtext(cv, x, y, anchor="w", text=text, font=f, fill=P["ink"],
+                    tags="dyn")
+        if w2:
+            self._gtext(cv, x + w + 6 * k, y, anchor="w", text=str(cnt), font=f2,
+                        fill=P["sub"], tags="dyn")
 
-        def hx(c):
-            return tuple(int(c[i:i + 2], 16) for i in (1, 3, 5))
-
-        theme = hx(self._tint(col, 0.62))
-        base = Image.new("RGBA", (w, h), theme + (255,))
-        right = None
-        if mt:
-            try:
-                im = Image.open(src).convert("RGBA")
-                im = self._deco_fit(im, w, h, 0)
-                wash = Image.new("RGBA", (w, h), (255, 255, 255, 96))
-                right = Image.alpha_composite(im, wash)
-            except Exception:
-                right = None
-        if right is None:                # 이미지 없음 — 흰색으로 풀린다
-            right = Image.new("RGBA", (w, h), (255, 255, 255, 255))
-        # 가운데를 지나며 왼쪽 테마색 → 오른쪽 그림으로 녹아드는 띠
-        ramp = Image.new("L", (w, 1), 0)
-        rp = ramp.load()
-        x0f, x1f = int(w * 0.30), int(w * 0.62)
-        for x in range(w):
-            if x <= x0f:
-                v = 0
-            elif x >= x1f:
-                v = 255
+    def _room_cards_draw(self, cv, W, P, k, L, on):
+        """지금 함께 있는 사람들 — 큰 칸. 줄이 덜 차면 빈자리를 옅게 채운다."""
+        self._room_sec(cv, L["pad"] + 2 * k, L["g0"] - 22 * k,
+                       "지금 함께 있어요" if on else "아직 아무도 없어요", k, P)
+        kc, cw, ch, gap = L["kc"], L["cw"], L["ch"], L["gap"]
+        for i in range(max(len(on), L["rows"] * L["cols"])):
+            x = L["left"] + (i % L["cols"]) * (cw + gap)
+            y = L["g0"] + (i // L["cols"]) * (ch + gap)
+            if i < len(on):
+                self._room_one(cv, on[i], x, y, cw, ch, P, kc)
             else:
-                v = int(255 * (x - x0f) / max(1, x1f - x0f))
-            rp[x, 0] = v
-        ramp = ramp.resize((w, h))
-        out = Image.composite(right, base, ramp)
-        # 둥근 모서리
-        mask = Image.new("L", (w * 3, h * 3), 0)
-        ImageDraw.Draw(mask).rounded_rectangle(
-            [0, 0, w * 3 - 1, h * 3 - 1], radius=int(r * 3), fill=255)
-        out.putalpha(mask.resize((w, h), Image.LANCZOS))
-        got = ImageTk.PhotoImage(out)
-        if len(cache) > 48:
-            for k2 in list(cache)[:16]:
-                cache.pop(k2, None)
-        cache[key] = got
-        return got
+                self._rr_soft(cv, x, y, x + cw, y + ch, 16 * kc, fill=P["track"]
+                              if self._glass else self._mix(P["wall"], P["track"], 0.55))
+                self._gtext(cv, x + cw / 2, y + ch / 2, text="빈자리",
+                            font=self._room_px(12.5, kc, True),
+                            fill=self._mix(P["sub"], P["track"], 0.35),
+                            tags="dyn")
 
-    def _room_mini(self, slot, hpx):
-        """캡슐용 작은 캐릭터 그림 (높이 hpx로 줄임)."""
-        key = ("mini", slot, int(hpx), self._slot_form(slot))
-        got = self._room_img_cache.get(key)
+    def _room_face(self, slot, d, dim=False):
+        """둥근 네모 안의 얼굴 — 그 사람 색 바탕 + 앉은 모습의 머리 (캐시)."""
+        d = max(12, int(d))
+        col = self._tint(self._room_tone(slot), 0.78)
+        key = (slot, "face", d, self._slot_form(slot), bool(dim), col)
+        got = self._cache_touch(self._pl_face_cache, key)
         if got is not None:
             return got
-        p = self._room_art_file(slot, "seat.png")
-        if p is None:
-            return None
         try:
-            im = Image.open(p).convert("RGBA")
-            w2 = max(1, int(im.width * hpx / im.height))
-            got = ImageTk.PhotoImage(im.resize((w2, int(hpx)),
-                                               Image.LANCZOS))
+            S = 2
+            D = d * S
+            im = Image.new("RGBA", (D, D), self._hex_rgb(_dk_dim(col)) + (255,))
+            p = self._room_art_file(slot, "seat.png")
+            if p is not None:
+                src = Image.open(p).convert("RGBA")
+                w = int(D * 1.18)
+                src = src.resize((w, max(1, int(src.height * w / src.width))),
+                                 Image.LANCZOS)
+                if dim:
+                    src.putalpha(src.split()[3].point(lambda v: int(v * 0.62)))
+                im.alpha_composite(src.crop((int(D * .09), max(0, int(-self.FACE_UP.get(
+                    slot, .04) * D)), int(D * .09) + D, D + max(0, int(
+                        -self.FACE_UP.get(slot, .04) * D)))),
+                    (0, max(0, int(self.FACE_UP.get(slot, .04) * D))))
+            im = im.resize((d, d), Image.LANCZOS)
+            im.putalpha(self._bd_round_mask(d, d, int(d * 0.34)))
+            got = self._tkimg(im)
         except Exception:
             return None
-        self._room_img_trim()
-        self._room_img_cache[key] = got
+        if len(self._pl_face_cache) > 80:            # 상한 (지뢰 18) — 한 장 20KB
+            for k9 in list(self._pl_face_cache)[:40]:
+                self._pl_face_cache.pop(k9, None)
+        self._pl_face_cache[key] = got
         return got
 
-    def _room_simple_draw(self, cv, W, H, P, k, people, top):
-        """'모두 보기' — 전원을 캡슐로 (그림·이름·레벨·칭호·게이지·시간)."""
-        self._room_hit = []
-        self._room_body = []
-        self._room_bre_d = {}
-        self._room_cal_btns = {}; self._room_board_btns = {}
-        self._room_song_hits = {}
-        self._room_song_box = {}
-        self._room_song_slots = set()
-        self._room_msg_boxes = {}
-        self._chip_hits = {}
-        self._goal_hits = {}
-        self._due_hits = {}
-        self._goal_act = None
-        # 심플 모드에는 배지가 없다. 안 비우면 카드 보기에서 마지막에
-        # 잡힌 자리가 남아, 배지가 없는 자리를 눌러도 목록이 열린다.
-        self._room_inbox_hit = None
-        self._room_team_hit = []       # '같작업' 배지 (지뢰 87 — 그리는
-        #                                두 경로 모두에서 비운다)
+    def _room_shelf_draw(self, cv, W, P, k, L, off):
+        """쉬는 중인 사람들 — 작은 얼굴로 한 선반에. 누르면 칸처럼 골라진다."""
+        if not off:
+            return
+        F = self._room_px
+        self._room_sec(cv, L["pad"] + 2 * k, L["sh0"] - 21 * k, "쉬는 중", k, P,
+                       len(off))
+        x0, x1, y0, y1 = L["pad"], W - L["pad"], L["sh0"], L["sh1"]
+        self._card_shadow(cv, x0, y0, x1, y1, 16 * k)
+        self._rr_soft(cv, x0, y0, x1, y1, 16 * k, fill=P["card"])
+        cw = (x1 - x0 - 16 * k) / float(L["sc"])
+        y0 += 11 * k
+        k = round(k * L["sk"], 3)             # 좁은 창 — 얼굴·글자가 같이 작아진다
+        av = 50 * k
+        f = F(12.5, k, True)
+        for i, p in enumerate(off):
+            slot = p.get("slot") or ""
+            cx = x0 + 8 * k / L["sk"] + (i % L["sc"] + 0.5) * cw
+            y = y0 + (i // L["sc"]) * 80 * k
+            if self._room_pick == slot:
+                self._rr_soft(cv, cx - av / 2 - 4 * k, y - 4 * k, cx + av / 2 + 4 * k,
+                              y + av + 4 * k, 20 * k, fill=P["deep"])
+                self._rr_soft(cv, cx - av / 2 - 2 * k, y - 2 * k, cx + av / 2 + 2 * k,
+                              y + av + 2 * k, 18 * k, fill=P["card"])
+            ph = self._room_face(slot, av, True)
+            if ph is not None:
+                cv.create_image(int(cx - av / 2), int(y), image=ph, anchor="nw",
+                                tags="dyn")
+            else:
+                self._rr_soft(cv, cx - av / 2, y, cx + av / 2, y + av, 17 * k,
+                              fill=P["track"])
+            name = str(p.get("n") or "")[:12]
+            while len(name) > 1 and self._room_tw(cv, name, f) > cw - 4 * k:
+                name = name[:-1]
+            cv.create_text(cx, y + av + 12 * k, text=name, font=f,
+                           fill=P["ink"] if self._room_pick == slot else P["sub"],
+                           tags="dyn")
+            # 마감은 꺼져 있어도 보인다 (날짜와 무관한 값이다 · 요청)
+            left = self._due_left(str(p.get("dl") or "").strip()) if p.get("dl") else None
+            if left is not None:
+                self._room_due_pill(cv, cx + av / 2 + 8 * k, y + 5 * k, k * 0.86,
+                                    self._due_text(left), left, P)
+            if self._bv_has(p):              # 보드를 보여 주는 사람 — 작은 집
+                self._safe("room_bd2", self._room_home_btn, cv, cx + av / 2 - 1 * k,
+                           y + av - 5 * k, 20 * k, k, P, slot)
+            if isinstance(p.get("cal"), dict):
+                self._room_cal_data[slot] = p["cal"]
+            box = (cx - cw / 2, y - 6 * k, cx + cw / 2, y + 72 * k)
+            tip = "Lv.%d" % max(1, int(p.get("lv") or 1))
+            if p.get("ti"):
+                tip += " · " + str(p["ti"])[:14]
+            if int(p.get("t") or 0) > 0:
+                tip += " · 마지막 날 " + self._hm_ko(p["t"])
+            self._room_tips.append(box + (tip,))
+            self._room_hit.append(box + (slot, False))
+
+    @staticmethod
+    def _hm_ko(mins):
+        """분 → '1시간 52분' (한 시간 안이면 '40분')."""
+        m = max(0, int(mins or 0))
+        return "%d시간 %d분" % (m // 60, m % 60) if m >= 60 else "%d분" % m
+
+    def _room_simple_draw(self, cv, W, H, P, k, people, L):
+        """목록 보기 — 모두를 한 줄씩. 켜 있는 사람이 앞, 꺼진 사람은 옅게."""
         n = len(people)
         if n == 0 or W < 220 * k:
             return                       # 창 크기가 아직 안 잡혔다
-        gap = int(12 * k)
-        pad = int(16 * k)
-        cols = 2 if W >= 620 * k and n > 6 else 1
-        area_h = H - int(self.ROOM_BOT * k) - top - 2 * gap
-        rows = -(-n // cols)
-        ch2 = min(int(92 * k), max(int(58 * k),
-                                   (area_h - (rows - 1) * gap)
-                                   // max(1, rows)))
-        cw2 = (W - pad * 2 - (cols - 1) * gap) // cols
-        y0 = top + gap + max(0, (area_h - rows * ch2 - (rows - 1) * gap) // 2)
-        f_name = self._uf(10, True)
-        f_sub = self._uf(8)
-        # 칭호·시간·퍼센트는 굵게 — 작은 글씨라 얇으면 카드 안에서 묻힌다.
-        # f_sub 는 오노추 알약에도 쓰이므로 칭호용을 따로 둔다.
-        f_ttl = self._uf(8, True)
-        f_time = self._uf(10, True)
-        f_pct = self._uf(8, True)
+        F = lambda px, bold=True: self._room_px(px, k, bold)
+        pad, gap = L["pad"], 8 * k
+        y0 = L["s1"] + 14 * k
+        area = L["dy0"] - 14 * k - y0
+        cols = 2 if W >= 560 * k else 1
+        while True:
+            rows = -(-n // cols)
+            rh = min(74 * k, (area - (rows - 1) * gap) / float(max(1, rows)))
+            if rh >= 50 * k or cols >= 4 or (W - pad * 2) / (cols + 1.0) < 230 * k:
+                break
+            cols += 1
+        cw = (W - pad * 2 - (cols - 1) * gap) / float(cols)
+        q = max(0.62, min(1.0, rh / (60 * k)))      # 줄이 낮으면 글자도 조금 준다
+        fn, fs, ft = F(15 * q, 2), F(12 * q), F(14 * q, 2)
         for i, p in enumerate(people):
             slot = p.get("slot") or ""
-            off = bool(p.get("off"))
+            me, off = slot == self.char, bool(p.get("off"))
             col = self._room_tone(slot)
-            x0 = pad + (i % cols) * (cw2 + gap)
-            yy0 = y0 + (i // cols) * (ch2 + gap)
-            x1, yy1 = x0 + cw2, yy0 + ch2
-            cyc = (yy0 + yy1) / 2
-            picked = (self._room_pick == slot)
-            self._safe("soft_btn", self._card_shadow, cv, x0, yy0, x1, yy1,
-                       ch2 / 2)
-            self._rr(cv, x0, yy0, x1, yy1, ch2 / 2, fill="#ffffff",
-                     width=0)
-            bg = self._room_cap_bg(slot, col, cw2, ch2, ch2 / 2)
-            if bg is not None:   # 왼쪽 테마색 → 오른쪽 방 이미지 그라데이션
-                cv.create_image(x0, yy0, image=bg, anchor="nw", tags="dyn")
-            # 평소에는 테두리를 안 두른다 (일반 모드와 같게 — 선이 칸
-            # 그림보다 안쪽에 그려져 그림이 삐져나온 것처럼 보였다).
-            # 고른 칸만 굵게 둘러 어느 것을 골랐는지 알 수 있게 한다.
-            if picked:
-                # 선을 캡슐 바깥으로 (요청 — 카드와 같은 이유)
-                e = 2.0
-                self._rr(cv, x0 - e, yy0 - e, x1 + e, yy1 + e, ch2 / 2 + e,
-                         fill="", outline=col, width=3)
-            # 왼쪽 동그란 바탕 + 작은 캐릭터
-            self._safe("soft_btn", self._soft_dot, cv, x0 + ch2 / 2 + 2 * k,
-                       cyc, ch2 / 2 - 5 * k, "#ffffff",
-                       outline=self._tint(col, 0.4), width=1.5)
-            mh9 = ch2 - 12 * k           # 숨쉬기 판도 같은 높이로 만든다
-            mini = self._room_mini(slot, mh9)
-            mitem = None
-            if mini is not None:
-                mitem = cv.create_image(x0 + ch2 / 2 + 2 * k, yy1 - 5 * k,
-                                        image=mini, anchor="s", tags="dyn")
-            tx = x0 + ch2 + 12 * k
-            tr = x1 - 88 * k             # 오른쪽 시간 칸 앞까지
-            name = str(p.get("n") or "")
-            lv = int(p.get("lv") or 0)
-            head = ("Lv.%d  %s" % (lv, name)) if lv > 0 else name
+            x0 = pad + (i % cols) * (cw + gap)
+            ya = y0 + (i // cols) * (rh + gap)
+            x1, yb = x0 + cw, ya + rh
+            r = min(14 * k, rh / 3)
+            self._card_shadow(cv, x0, ya, x1, yb, r)
+            if self._room_pick == slot:
+                e = max(2, int(round(2.4 * k)))
+                self._rr_soft(cv, x0 - e, ya - e, x1 + e, yb + e, r + e, fill=P["deep"])
+            self._rr_soft(cv, x0, ya, x1, yb, r, fill=P["card"])
+            av = int(rh - 14 * k)
+            ph = self._room_face(slot, av, off)
+            if ph is not None:
+                cv.create_image(int(x0 + 8 * k), int((ya + yb) / 2 - av / 2), image=ph,
+                                anchor="nw", tags="dyn")
+            tx, tr = x0 + av + 18 * k, x1 - 13 * k
+            c1, c2 = ya + rh * 0.29, ya + rh * 0.60
             ink = P["sub"] if off else P["ink"]
-            # 하드모드 집중 중 — 이름 알약 안 왼쪽에 불꽃 (카드 보기의
-            # '빡집중' 배지와 같은 신호. 심플엔 자리가 없어 불꽃만 —
-            # 지뢰 147: 그리는 경로가 둘이면 하나가 빠진다)
-            hm2 = bool(p.get("hm")) and not off
-            fw2 = 15 * k if hm2 else 0
-            hw2 = self._room_tw(cv, head, f_name) + fw2
+            tlab = self._hm_ko(p.get("t"))
+            tw = self._room_tw(cv, tlab, ft)
+            cv.create_text(tr, c1, anchor="e", text=tlab, font=ft, fill=ink, tags="dyn")
+            x = tx
+            if p.get("hm") and not off:                # 하드모드 집중 중
+                self._bd_ic(cv, "l_fire", x + 7 * k, c1, 15 * k, "#a4441f", tags="dyn")
+                x += 17 * k
+            name = str(p.get("n") or "")[:12]
+            lv = "Lv.%d" % max(1, int(p.get("lv") or 1))
+            lw = self._room_tw(cv, lv, fs)
+            while len(name) > 1 and self._room_tw(cv, name, fn) > tr - tw - x - lw - 16 * k:
+                name = name[:-1]
+            cv.create_text(x, c1, anchor="w", text=name, font=fn, fill=ink, tags="dyn")
+            x += self._room_tw(cv, name, fn) + 6 * k
+            cv.create_text(x, c1, anchor="w", text=lv, font=fs, fill=P["sub"], tags="dyn")
+            # 둘째 줄 — 오른쪽부터 노래·마감, 남는 자리에 목표나 한마디(없으면 칭호)
+            xr = tr
             sg = p.get("sg") if isinstance(p.get("sg"), dict) else None
-            tagt = ""
             if sg and self._song_ok(sg.get("u")):
-                lk = self._song_like_n(str(p.get("slot") or ""), sg)
-                tagt = "♪" + (" ♥%d" % min(lk, 99) if lk else "")
-            # 이름·레벨은 흰 알약 위에 — 진한 방 이미지에서도 읽히게
-            self._rr_soft(cv, tx - 9 * k, cyc - 27 * k,
-                          tx + hw2 + 9 * k, cyc - 5 * k, 11 * k,
-                          fill="#ffffff", outline=self._tint(col, 0.4),
-                          width=1.5)
-            if hm2:
-                self._flame_icon(cv, tx + 4 * k, cyc - 16 * k, 16 * k,
-                                 tags="dyn")
-            cv.create_text(tx + fw2, cyc - 16 * k, anchor="w", text=head,
-                           font=f_name, fill=ink, tags="dyn")
-            # 칭호는 이름 아래, 한마디는 일반모드처럼 말풍선으로.
-            # 안 켰어도 칭호를 그대로 둔다 — '안 켰어요'는 말풍선이 맡는다
-            # (카드 모드와 같은 규칙).
-            ti = str(p.get("ti") or "")[:14]
-            cv.create_text(tx, cyc + 1 * k, anchor="w", text=ti,
-                           font=f_ttl, fill=self._shade(P["sub"], 0.28),
-                           tags="dyn")
-            # 카드 보기와 **같은 규칙** — 목표가 있으면 목표가 이긴다
-            goal9 = ("" if off
-                     else str(p.get("gm") or "").strip()[:self.ROOM_GOAL_N])
-            done9 = bool(goal9) and bool(p.get("gd"))
+                lk = self._song_like_n(slot, sg)
+                tag = "♪ 노래" + (" ♥%d" % min(lk, 99) if lk else "")
+                w = self._room_tw(cv, tag, fs) + 14 * k
+                self._rr_soft(cv, xr - w, c2 - 10 * k, xr, c2 + 10 * k, 8 * k,
+                              fill=P["soft"])
+                cv.create_text(xr - w / 2, c2, text=tag, font=fs, fill=P["deep"],
+                               tags="dyn")
+                self._room_song_hits[slot] = ((xr - w, c2 - 11 * k, xr, c2 + 11 * k),
+                                              str(sg.get("u")))
+                xr -= w + 6 * k
             dleft = (self._due_left(str(p.get("dl") or "").strip())
                      if p.get("dl") else None)
-            full_msg = (self.ROOM_OFF_MSG if off
-                        else (goal9 or str(p.get("m") or "").strip()))
-            msg = full_msg
-            if msg or dleft is not None:
-                f_msg = self._uf(10, True)
-                bx0 = tx + hw2 + 16 * k  # 이름 알약 바로 옆에
-                # 시간 숫자 바로 앞까지 길어질 수 있다 (딱 붙지는 않게)
-                tmin = max(0, int(p.get("t") or 0))
-                tlab = ("%dh %dm" % (tmin // 60, tmin % 60)) \
-                    if tmin >= 60 else ("%dm" % tmin)
-                bx1e = (x1 - 16 * k - self._room_tw(cv, tlab, f_time)
-                        - 10 * k)
-                # 한마디가 있으면 무조건 보인다 — 자리가 좁으면 최소 폭을
-                # 보장하고(알약을 살짝 덮더라도), 잘린 원문은 호버 마퀴가
-                # 흘려서 보여 준다.
-                avail = max(84 * k, bx1e - bx0)  # 남는 폭을 다 쓴다
-                fD = self._uf(10, True)
-                fM = self._uf(11, True)
-                dtxt = self._due_text(dleft) if dleft is not None else ""
-                dw = (self._room_tw(cv, dtxt, fD) + 6 * k) if dtxt else 0
-                mtxt = ("✔" if done9 else "○") if goal9 else ""
-                mw2 = (self._room_tw(cv, mtxt, fM) + 6 * k) if mtxt else 0
-                moon = (self._safe_str(self._moon_img, 12 * k)
-                        if off else None)
-                iw0 = (moon.width() + 4 * k) if moon else 0
-                # 자리가 모자라면 마감부터 접는다 (카드 보기와 같은 규칙)
-                if avail - 26 * k - (iw0 + dw + mw2) < 46 * k and dtxt:
-                    dtxt, dw = "", 0
-                # **아이콘 폭을 자르기 전에** 뺀다 — 나중에 더하면 그만큼
-                # 말풍선이 제 칸 밖으로 나간다
-                iw = iw0 + dw + mw2
-                while len(msg) > 1 and (self._room_tw(cv, msg, f_msg)
-                                        > avail - 26 * k - iw):
-                    msg = msg[:-1]
-                if msg or mtxt or dtxt:
-                    mw = self._room_tw(cv, msg, f_msg) if msg else 0
-                    bx1 = min(max(bx1e, bx0 + 40 * k),
-                              bx0 + mw + iw + 24 * k)
-                    self._rr_soft(cv, bx0, cyc - 28 * k, bx1, cyc - 4 * k,
-                                  12 * k, fill="#ffffff",
-                                  outline=self._tint(col, 0.35), width=1.5,
-                                  tail=(bx0 + 16 * k, 6 * k))
-                    mid2 = (bx0 + bx1) / 2 + 2 * k
-                    gx9 = mid2 - (mw + iw) / 2
-                    if moon:
-                        cv.create_image(gx9, cyc - 16 * k, image=moon,
-                                        anchor="w", tags=("dyn", "moon"))
-                        gx9 += moon.width() + 4 * k
-                    if dtxt:
-                        cv.create_text(gx9, cyc - 16 * k, text=dtxt, font=fD,
-                                       anchor="w",
-                                       fill=("#d8556b" if dleft <= 1
-                                             else self._shade(col, 0.30)),
-                                       tags="dyn")
-                        gx9 += dw
-                    if mtxt:
-                        mx9 = gx9
-                        cv.create_text(gx9, cyc - 16 * k, text=mtxt, font=fM,
-                                       anchor="w",
-                                       fill=("#3fae7a" if done9
-                                             else self._shade(col, 0.22)),
-                                       tags="dyn")
-                        gx9 += mw2
-                        if slot == self.char:
-                            self._goal_hits[slot] = (
-                                (mx9 - 4 * k, cyc - 26 * k,
-                                 mx9 + mw2 + 2 * k, cyc - 6 * k), "mine")
-                        else:
-                            self._goal_hits[slot] = (
-                                (bx0, cyc - 28 * k, bx1, cyc - 4 * k),
-                                "done" if done9 else "todo")
-                    cv.create_text(gx9, cyc - 16 * k, text=msg, font=f_msg,
-                                   anchor="w",
-                                   fill=self._shade(col, 0.15), tags="dyn")
-                    if (self._goal_open == slot and slot != self.char
-                            and goal9):
-                        self._safe("goal_act", self._room_goal_act_draw, cv,
-                                   bx0 - 8 * k, cyc - 16 * k, k, col, slot,
-                                   done9)
-                    # 잘렸으면 호버 마퀴가 원문을 흘려 보여 준다
+            if dleft is not None:
+                box = self._room_due_pill(cv, xr, c2, k * 0.92, self._due_text(dleft),
+                                          dleft, P)
+                if not me:
+                    self._due_hits[slot] = box
+                    if self._goal_open == slot and self._goal_due:
+                        self._safe("goal_act", self._room_goal_act_draw, cv, box[0], c2,
+                                   k, col, slot, False)
+                xr = box[0] - 6 * k
+            goal = "" if off else str(p.get("gm") or "").strip()[:self.ROOM_GOAL_N]
+            if goal and xr - tx > 60 * k:
+                self._room_goal_draw(cv, p, tx - (xr - tx) * 0.5, c2, xr, k, col, slot,
+                                     goal, bool(p.get("gd")), P)
+            else:
+                msg = "" if off else str(p.get("m") or "").strip()
+                full = msg or str(p.get("ti") or "")[:14]
+                line = full
+                while line and self._room_tw(cv, line, fs) > xr - tx - 6 * k:
+                    line = line[:-1]
+                cv.create_text(tx, c2, anchor="w", text=line, font=fs,
+                               fill=P["ink"] if msg else P["sub"], tags="dyn")
+                if len(line) < len(full):
                     self._room_msg_boxes[slot] = (
-                        bx0, cyc - 28 * k, bx1, cyc - 4 * k, full_msg, col,
-                        f_msg[1], len(f_msg) > 2 and f_msg[2] == "bold",
-                        max(0, gx9 - bx0))
-            # 게이지 (테마색 그라데이션) — 시간 칸 앞까지
+                        tx - 5 * k, c2 - 10 * k, xr, c2 + 10 * k, full, col, fs[1],
+                        font_bold(fs), 5 * k)
             pr = max(0.0, min(1.0, float(p.get("p") or 0)))
-            raw = self._tint(self._room_raw(slot), 0.5) if off                 else self._room_raw(slot)
-            self._safe("soft_btn", self._soft_gauge, cv, tx, cyc + 10 * k,
-                       tr - 10 * k, cyc + 19 * k, 4.5 * k, raw, pr,
-                       self._tint(col, 0.55))
-            # 오른쪽: 시간(굵게) + 퍼센트
-            tmin = max(0, int(p.get("t") or 0))
-            tlab = ("%dh %dm" % (tmin // 60, tmin % 60)) if tmin >= 60                 else ("%dm" % tmin)
-            cv.create_text(x1 - 16 * k, cyc - 8 * k, anchor="e", text=tlab,
-                           font=f_time,
-                           fill=P["sub"] if off else self._shade(col, 0.35),
-                           tags="dyn")
-            cv.create_text(x1 - 16 * k, cyc + 12 * k, anchor="e",
-                           text="%d%%" % round(pr * 100), font=f_pct,
-                           fill=self._shade(P["sub"], 0.28), tags="dyn")
-            if tagt:
-                # 오노추 음표·받은 하트 — 게이지 바 아래 작은 알약
-                tw4 = self._room_tw(cv, tagt, f_sub)
-                ty0 = min(cyc + 21 * k, yy1 - 19 * k)
-                self._rr_soft(cv, tx - 3 * k, ty0, tx + tw4 + 9 * k,
-                              ty0 + 16 * k, 8 * k, fill="#ffffff",
-                              outline=self._tint(col, 0.5), width=1)
-                cv.create_text(tx + 3 * k, ty0 + 8 * k, anchor="w",
-                               text=tagt, font=f_sub, fill="#f294ac",
-                               tags="dyn")
-                box = (tx - 3 * k, ty0, tx + tw4 + 9 * k, ty0 + 16 * k)
-                self._room_song_hits[slot] = (box, str(sg.get("u")))
-                self._room_song_slots.add(slot)
-            sleeping = p.get("s") == "sleep"
-            if mitem is not None and not off:
-                # 심플모드에서도 숨쉬기·음표·반짝이 돌게 등록한다.
-                # pose "mini"는 프레임의 자세 갈아끼우기를 건너뛴다.
-                self._room_body.append((mitem, None, slot, yy1 - 5 * k,
-                                        sleeping, "mini", "mini", int(mh9)))
-            self._room_hit.append((x0, yy0, x1, yy1, slot, False))
-        # 빈 칸도 캡슐 모양으로 채운다 — 일반모드의 아홉 칸과 같은 마음
-        mut = "#b9a7b4"
-        for i in range(n, rows * cols):
-            x0 = pad + (i % cols) * (cw2 + gap)
-            yy0 = y0 + (i // cols) * (ch2 + gap)
-            x1, yy1 = x0 + cw2, yy0 + ch2
-            cyc = (yy0 + yy1) / 2
-            self._safe("soft_btn", self._card_shadow, cv, x0, yy0, x1, yy1,
-                       ch2 / 2)
-            self._rr(cv, x0, yy0, x1, yy1, ch2 / 2,
-                     fill=self._tint(mut, 0.86), outline=P["line"], width=2)
-            self._safe("soft_btn", self._soft_dot, cv, x0 + ch2 / 2 + 2 * k,
-                       cyc, ch2 / 2 - 5 * k, self._tint(mut, 0.74))
-            cv.create_text((x0 + x1) / 2, cyc, text="···",
-                           font=self._uf(11, True),
-                           fill=self._tint(mut, 0.3), tags="dyn")
+            raw = self._room_raw(slot)
+            self._soft_gauge(cv, tx, yb - 9 * k, tr, yb - 5 * k, 2 * k,
+                             self._tint(raw, 0.5) if off else
+                             ("#6cc58a" if pr >= 1.0 else raw), pr, P["track"])
+            if isinstance(p.get("cal"), dict):
+                self._room_cal_data[slot] = p["cal"]
+            self._room_hit.append((x0, ya, x1, yb, slot, False))
 
     def _room_pl_songs(self):
         """모두의 오노추 목록 — 자리 순서(나 → 접속 → 나머지) 그대로."""
@@ -57809,10 +58102,11 @@ class Mascot:
             return
         songs = self._room_pl_songs()
         can_play = self._yt_on()
-        rh = 26 * k
-        pw = min(W - 16 * k, 286 * k)
-        px = W - pw - 10 * k
-        py = getattr(self, "_room_top_px", self.ROOM_TOP * k) + 6 * k
+        ui = ("dyn", "ui")
+        rh = 30 * k
+        pw = min(W - 16 * k, 312 * k)
+        px = W - pw - 14 * k
+        py = 54 * k                  # 음표 단추 바로 아래
         # 재생 중인 곡 제목은 **제 줄에** 둔다. 예전에는 볼륨 막대와 같은
         # 자리(오른쪽 끝·같은 높이)에 그려서 글자와 막대가 겹쳐 보였다(제보).
         playing = bool(can_play and self._pl_on
@@ -57822,30 +58116,27 @@ class Mascot:
         max_rows = max(1, int((H - py - head - 30 * k) // rh))
         rows = songs[:max_rows]
         ph = head + 26 * k + rh * max(1, len(rows))
-        mine = self._room_tone(self.char)
-        self._rr(cv, px + 3 * k, py + 4 * k, px + pw + 3 * k, py + ph + 4 * k,
-                 18 * k, fill=self._tint(mine, 0.62), width=0)
-        self._rr(cv, px, py, px + pw, py + ph, 18 * k, fill="#fffdfe",
-                 outline=self._tint(mine, 0.32), width=2)
+        self._card_shadow(cv, px, py, px + pw, py + ph, 16 * k, tags=ui)
+        self._rr_soft(cv, px, py, px + pw, py + ph, 16 * k, fill=P["card"],
+                      outline=P["line"], width=1, tags=ui)
         cv.create_text(px + 18 * k, py + 20 * k, anchor="w",
-                       text="모두의 플레이리스트", font=self._uf(11, True),
-                       fill=self._shade(mine, 0.2), tags="dyn")
+                       text="모두의 플레이리스트", font=self._room_px(16, k, 2),
+                       fill=P["ink"], tags=ui)
         cv.create_text(px + pw - 18 * k, py + 20 * k, anchor="e",
                        text="%d곡" % len(songs), font=self._uf(9),
-                       fill=P["sub"], tags="dyn")
+                       fill=P["sub"], tags=ui)
         if can_play:
             # 재생 조작 줄 — ▶ ■ ▶▶ 세 동그라미 (윈도우만)
             cy2 = py + 48 * k
-            for i2, (glyph, act) in enumerate(
-                    (("▶", "play"), ("■", "stop"), ("▶▶", "next"))):
-                bx2 = px + 34 * k + i2 * 40 * k
-                r2 = 14 * k
-                self._safe("soft_btn", self._soft_dot, cv, bx2, cy2, r2,
-                           self._tint(mine, 0.55),
-                           outline=self._tint(mine, 0.25), width=1,
-                           shadow=True)
-                cv.create_text(bx2, cy2, text=glyph, font=self._uf(8, True),
-                               fill=self._shade(mine, 0.25), tags="dyn")
+            for i2, (icon, act, tip) in enumerate(
+                    (("l_play", "play", "재생"), ("l_stop", "stop", "멈춤"),
+                     ("l_next", "next", "다음 곡"))):
+                bx2 = px + 34 * k + i2 * 38 * k
+                r2 = 15 * k
+                self._rr_soft(cv, bx2 - r2, cy2 - r2, bx2 + r2, cy2 + r2, 10 * k,
+                              fill=P["lamp"] if i2 == 0 else P["soft"], tags=ui)
+                self._bd_ic(cv, icon, bx2, cy2, 17 * k,
+                            P["on"] if i2 == 0 else P["ink"], tags=ui)
                 self._pl_hits.append((bx2 - r2, cy2 - r2, bx2 + r2, cy2 + r2,
                                       (act,)))
             # 소리 크기 — 조작 줄 오른쪽에 작은 막대. 홈 캔버스에 직접
@@ -57854,16 +58145,12 @@ class Mascot:
             vx1 = px + pw - 18 * k
             vx0 = vx1 - 62 * k
             gh2 = 3 * k
-            self._rr(cv, vx0, cy2 - gh2, vx1, cy2 + gh2, gh2,
-                     fill=self._tint(mine, 0.75), width=0)
             fx2 = vx0 + (vx1 - vx0) * max(0, min(100, vol)) / 100.0
-            if fx2 > vx0 + gh2:
-                self._rr(cv, vx0, cy2 - gh2, fx2, cy2 + gh2, gh2,
-                         fill=self._tint(mine, 0.30), width=0)
-            self._safe("soft_btn", self._soft_dot, cv, fx2, cy2, 6 * k,
-                       "#ffffff", outline=self._tint(mine, 0.30), width=2)
-            cv.create_text(vx0 - 8 * k, cy2, anchor="e", text="♪",
-                           font=self._uf(8), fill=P["sub"], tags="dyn")
+            self._soft_gauge(cv, vx0, cy2 - gh2, vx1, cy2 + gh2, gh2, P["lamp"],
+                             vol / 100.0, P["track"], tags=ui)
+            self._soft_dot(cv, fx2, cy2, 7 * k, "#ffffff", outline=P["lamp"],
+                           width=2, tags=ui)
+            self._bd_ic(cv, "l_vol", vx0 - 14 * k, cy2, 16 * k, P["sub"], tags=ui)
             # 누르는 자리는 막대보다 넉넉하게 (얇으면 못 짚는다)
             self._pl_hits.append((vx0 - 6 * k, cy2 - 11 * k,
                                   vx1 + 6 * k, cy2 + 11 * k,
@@ -57877,32 +58164,31 @@ class Mascot:
                     now_t = now_t[:-1]
                 cv.create_text(px + 18 * k, py + 76 * k, anchor="w",
                                text="♪ " + now_t, font=f3,
-                               fill=self._shade(mine, 0.15), tags="dyn")
+                               fill=P["deep"], tags=ui)
         yy = py + head + rh / 2
         if not rows:
             cv.create_text(px + pw / 2, yy, text="오늘 올라온 노래가 없어요",
-                           font=self._uf(9), fill=P["sub"], tags="dyn")
+                           font=self._uf(9), fill=P["sub"], tags=ui)
         f = self._uf(9)
         for i2, s2 in enumerate(rows):
             if (can_play and self._pl_on and i2 == self._pl_i
                     and getattr(self, "_pl_src", "room") == "room"):
-                self._rr(cv, px + 8 * k, yy - rh / 2 + 2 * k, px + pw - 8 * k,
+                self._rr_soft(cv, px + 8 * k, yy - rh / 2 + 2 * k, px + pw - 8 * k,
                          yy + rh / 2 - 2 * k, 8 * k,
-                         fill=self._tint(mine, 0.68), width=0)
+                         fill=P["soft"], tags=ui)
             dot = self._room_tone(s2["slot"])
-            self._safe("soft_btn", self._soft_dot, cv, px + 24 * k, yy,
-                       6 * k, dot)
+            self._soft_dot(cv, px + 24 * k, yy, 5 * k, dot, tags=ui)
             tail = ("♥%d" % min(s2["lk"], 99)) if s2["lk"] > 0 else ""
             line = "%s · %s" % (s2["n"] or "?", s2["t"])
             lim = pw - (86 if tail else 60) * k
             while line and self._room_tw(cv, line, f) > lim:
                 line = line[:-1]
             cv.create_text(px + 38 * k, yy, anchor="w", text=line, font=f,
-                           fill=P["ink"], tags="dyn")
+                           fill=P["ink"], tags=ui)
             if tail:
                 cv.create_text(px + pw - 16 * k, yy, anchor="e", text=tail,
-                               font=self._uf(8, True), fill="#f7a8bc",
-                               tags="dyn")
+                               font=self._uf(8, True), fill="#c2446f",
+                               tags=ui)
             self._pl_hits.append((px + 10 * k, yy - rh / 2, px + pw - 10 * k,
                                   yy + rh / 2, ("row", i2)))
             yy += rh
@@ -57911,7 +58197,7 @@ class Mascot:
         if len(songs) > len(rows):
             foot += "  (+%d곡)" % (len(songs) - len(rows))
         cv.create_text(px + 18 * k, py + ph - 15 * k, anchor="w", text=foot,
-                       font=self._uf(8), fill=P["sub"], tags="dyn")
+                       font=self._uf(8), fill=P["sub"], tags=ui)
         self._pl_panel = (px, py, px + pw, py + ph)
 
     def _pl_play(self, i):
@@ -58083,27 +58369,24 @@ class Mascot:
         top = max(0, min(self._inbox_scroll, max(0, len(items) - self.INBOX_SHOW)))
         self._inbox_scroll = top
         rows = items[top:top + self.INBOX_SHOW]
-        pw = min(W - 16 * k, 300 * k)
+        pw = min(W - 16 * k, 312 * k)
         rh = 30 * k
         ph = 76 * k + rh * max(1, len(rows))
         card = self._room_inbox_card or (10 * k, 10 * k, 10 * k + pw, 10 * k)
         px = min(max(8 * k, card[0] + 6 * k), W - pw - 8 * k)
         py = min(max(getattr(self, "_room_top_px", self.ROOM_TOP * k) + 4 * k,
                      card[3] - 44 * k), H - ph - 8 * k)
-        # 카드도 희고 목록도 희어서, 테두리를 내 테마색으로 해야 떠 보인다
-        mine = self._room_tone(self.char)
-        self._rr(cv, px + 3 * k, py + 4 * k, px + pw + 3 * k, py + ph + 4 * k,
-                 18 * k, fill=self._tint(mine, 0.62), width=0)   # 그림자
-        self._rr(cv, px, py, px + pw, py + ph, 18 * k, fill="#fffdfe",
-                 outline=self._tint(mine, 0.32), width=2)
+        self._card_shadow(cv, px, py, px + pw, py + ph, 16 * k)
+        self._rr_soft(cv, px, py, px + pw, py + ph, 16 * k, fill=P["card"],
+                      outline=P["line"], width=1)
         cv.create_text(px + 18 * k, py + 22 * k, anchor="w",
-                       text="오늘 받은 반응", font=self._uf(11, True),
-                       fill=self._shade(mine, 0.2), tags="dyn")
+                       text="오늘 받은 반응", font=self._room_px(16, k, 2),
+                       fill=P["ink"], tags="dyn")
         cv.create_text(px + pw - 18 * k, py + 22 * k, anchor="e",
                        text="%d개" % len(items), font=self._uf(9),
                        fill=P["sub"], tags="dyn")
         cv.create_line(px + 16 * k, py + 38 * k, px + pw - 16 * k, py + 38 * k,
-                       fill=self._tint(mine, 0.55), width=1, tags="dyn")
+                       fill=P["line"], width=1, tags="dyn")
         yy = py + 38 * k + rh / 2
         if not rows:
             cv.create_text(px + pw / 2, yy + 6 * k, text="아직 받은 반응이 없어요",
@@ -58141,89 +58424,48 @@ class Mascot:
                                  + (-1 if e.delta > 0 else 1))
         self._safe("room_draw", self._room_draw)
 
-    def _room_one(self, cv, p, cx0, cy0, cw, ch, P, k):
-        # 이 칸의 글꼴은 **칸 배율(k)** 을 따른다. self._uf 는 ui_k 만
-        # 보므로 전체 보기(칸이 작아진다)에서 글자만 그대로 남아 칸 밖으로
-        # 삐져나왔다 (제보 — '2h 3m 100%' 가 튀어나온 화면).
-        def _cf9(size, bold=False):
-            n9 = max(6, int(round(size * k)))
-            return (UI_FONT, n9, "bold") if bold else (UI_FONT, n9)
+    def _room_one(self, cv, p, kx0, ky0, w, h, P, k):
+        """한 사람 칸 — 위는 그 사람 색의 무대, 아래는 이름·시간·목표 막대."""
+        F = lambda px, bold=True: self._room_px(px, k, bold)
         slot = p.get("slot") or ""
-        if slot == self.char:
+        me = slot == self.char
+        if me:
             self._room_msg_box = None      # 이번 프레임의 말풍선 자리
         sleeping = p.get("s") == "sleep"
-        off = bool(p.get("off"))
         col = self._room_tone(slot)
-        kx0, ky0 = cx0 + 8 * k, cy0 + 6 * k
-        kx1, ky1 = cx0 + cw - 8 * k, cy0 + ch - 16 * k
-        picked = (self._room_pick == slot)
-        if slot == self.char:
-            # 내 칸은 내가 고른 그림 — 남들 화면에도 같은 그림이 실려 간다
-            cimg = self._room_deco_img("card", kx1 - kx0, ky1 - ky0,
-                                       r=18 * k)
+        kx1, ky1 = kx0 + w, ky0 + h
+        sh = int(156 * k)                  # 무대 높이
+        sy1 = ky0 + sh
+        pic = self._room_card_pic(p, slot, w, sh)
+        self._card_shadow(cv, kx0, ky0, kx1, ky1, 16 * k)
+        if self._room_pick == slot:
+            # 고른 칸 — 테를 **칸 바깥**으로 둘러 그림을 안 덮는다 (요청)
+            e = max(2, int(round(2.4 * k)))
+            self._rr_soft(cv, kx0 - e, ky0 - e, kx1 + e, ky1 + e, 16 * k + e,
+                          fill=P["deep"])
+        st = self._safe_str(self._room_stage_img, w, h, 16 * k, sh,
+                            self._tint(col, 0.80), self._tint(col, 0.60), pic)
+        if st:
+            self._img_put(cv, int(kx0), int(ky0), st, "nw", "dyn")
         else:
-            cdh = str(p.get("cdh") or "")
-            if p.get("cd") and cdh:
-                self._safe("deco_peer", self._room_peer_save,
-                           slot, cdh, p.get("cd"))
-            elif (cdh and not p.get("off")
-                    and self._room_peer_hashes().get(slot) != cdh):
-                # 해시는 새것인데 그림이 안 실려 왔다 — 청해서 받는다
-                self._safe("room_cdq", self._room_cd_ask, slot)
-            cimg = (self._room_peer_img(slot, cdh, kx1 - kx0, ky1 - ky0,
-                                        18 * k) if cdh else None)
-        # 카드 밑 부드러운 그림자 — 아기자기하게 떠 보이게
-        self._safe("soft_btn", self._card_shadow, cv, kx0, ky0, kx1, ky1,
-                   18 * k)
-        floor = ky1 - 74 * k
-        # 차례가 중요하다 — 흰 바탕 → 꾸미기 그림 → 바닥 띠.
-        # 바닥을 바탕과 한 장으로 묶었다가 꾸미기 그림에 덮여 반투명처럼
-        # 보인 적이 있다 (제보). 바닥은 늘 맨 위에 있어야 한다.
-        self._rr(cv, kx0, ky0, kx1, ky1, 18 * k, fill=P["card"], width=0)
-        if cimg is not None:
-            # 골라 둔 방 그림 — 바탕 위에 깐다 (테두리는 맨 나중에)
-            self._img_put(cv, kx0, ky0, cimg, "nw", "dyn")
-        # 바닥 띠는 **칸 모양으로 오려 낸 한 장**이라 좌우에 흰 테가 없다
-        band9 = self._room_band(slot)
-        flimg = self._safe_str(self._room_floor_img, kx1 - kx0, ky1 - ky0,
-                               18 * k, ky1 - floor, band9)
-        if flimg:
-            # **카드 아래끝 기준(anchor="sw")** 으로 붙인다. 위끝 기준으로
-            # 놓으면 int 잘림 때문에 띠가 1~2px 떠서, 그 틈으로 뒤에 깔린
-            # 방 꾸미기 그림이 삐져 보인다 (사가 제보 — 맥은 배율이 달라
-            # 어긋남이 더 티가 난다). 아래를 붙이면 어긋날 수가 없다.
-            self._img_put(cv, int(kx0), int(math.ceil(ky1)), flimg, "sw", "dyn")
-        else:                     # 만들기 실패 — 예전 방식으로 물러난다
-            self._rr(cv, kx0, floor, kx1, ky1, 18 * k,
-                     fill=band9, width=0)
-        # 평소에는 테두리를 안 두른다 — 얇은 선이 칸 그림보다 안쪽에 그려져
-        # 그림이 선 밖으로 삐져나온 것처럼 보였다 (제보). 고른 칸만 굵게
-        # 둘러 어느 것을 골랐는지 알 수 있게 한다.
-        if picked:
-            # 선을 **칸 바깥**으로 (요청). Tk 는 선을 경로 중앙에 그려서
-            # 그대로 두면 굵기의 절반이 칸 안으로 들어와 그림을 덮었다.
-            # 경로를 바깥으로 2px 밀면 선이 칸 가장자리에 맞닿아 밖에 선다.
-            e = 2.0
-            self._rr(cv, kx0 - e, ky0 - e, kx1 + e, ky1 + e, 18 * k + e,
-                     fill="", outline=col, width=3)
-        got = self._room_img(slot, self._room_pose(p))
+            self._rr_soft(cv, kx0, ky0, kx1, ky1, 16 * k, fill=P["card"])
+        # ── 앉은 캐릭터 ──
+        base = sy1 - 6 * k
+        pose = self._room_pose(p)
+        got = self._room_img(slot, pose)
+        cx2 = (kx0 + kx1) / 2
         if got is not None:
-            body, over, cut, mode = got
-            base = floor + 4 * k
-            pose = self._room_pose(p)
-            f8 = self._slot_form(slot)
-            cx = (kx0 + kx1) / 2 + self._room_dxc.get(
-                (slot, pose, f8), self._room_dxc.get((slot, "seat", f8), 0))
-            ditem = None
+            body, _over, _cut, mode = got
+            f8, h8 = self._slot_form(slot), self._room_fig_h(slot)
+            cx = cx2 + self._room_dxc.get(
+                (slot, pose, f8, h8), self._room_dxc.get((slot, "seat", f8, h8), 0))
             if mode == "breath":
                 # 책상선 위만 눌린다 — 머리가 가장 많이 움직이고 책상은
                 # 가만히 있다 (요청 · 띠와 같은 결)
                 amp9 = self._room_breath_amp(slot)
                 if sleeping:
                     amp9 = max(1, amp9 - 1)
-                d9 = 0 if off else self._breath_depth(
-                    time.time(), amp9, self._breath_phase(slot))
-                reg = base
+                d9 = self._breath_depth(time.time(), amp9, self._breath_phase(slot))
                 item = cv.create_image(
                     cx, base,
                     image=(self._room_breath_img(slot, pose, d9) or body),
@@ -58236,301 +58478,160 @@ class Mascot:
                                + self._breath_phase(slot)) * (1.6 * k)
                 if sleeping:
                     bob *= 0.6
-                reg = base
                 item = cv.create_image(cx, base + bob, image=body, anchor="s",
                                        tags="dyn")
             if float(p.get("p") or 0) >= 1.0:
                 # 목표를 다 채운 사람 — 남들 화면에서도 축하 모습으로
                 self._safe("room_party", self._room_party_draw,
                            cv, slot, pose, cx, base + bob, k, col)
-            if not off:
-                # 안 켠 사람은 숨쉬지 않는다 — 켜 있는 사람과 구분이 된다
-                self._room_body.append((item, ditem, slot, reg, sleeping,
-                                        pose, mode, 0))
+            self._room_body.append((item, None, slot, base, sleeping, pose, mode, 0))
         else:
-            self._oval(cv, (kx0 + kx1) / 2 - 26 * k, floor - 56 * k,
-                           (kx0 + kx1) / 2 + 26 * k, floor - 4 * k,
-                           fill=self._tint(col, 0.5), width=0, tags="dyn")
-            cv.create_text((kx0 + kx1) / 2, floor - 30 * k, text="…",
-                           font=_cf9(12), fill=P["sub"], tags="dyn")
+            self._oval(cv, cx2 - 30 * k, base - 66 * k, cx2 + 30 * k, base - 6 * k,
+                       fill=self._tint(col, 0.5), width=0, tags="dyn")
+            cv.create_text(cx2, base - 36 * k, text="…", font=F(16), fill=P["sub"],
+                           tags="dyn")
+        # ── 무대 위 — 왼쪽 위 상태, 그 아래 노래 / 오른쪽 위 한마디·마감 ──
+        left = self._safe_num(self._room_state_tag, cv, p, kx0 + 10 * k, ky0 + 19 * k,
+                              k, P, slot, pic is not None) or kx0 + 60 * k
+        msg = str(p.get("m") or "").strip()
+        dleft = (self._due_left(str(p.get("dl") or "").strip())
+                 if p.get("dl") else None)
         fl = self._room_flash.get(slot, 0)
-        # 안 켠 사람은 오늘 한 줄 대신 '아직 안 켰어요' 를 띄운다.
-        # 달 글자(☾)는 기본 다면(BMP)이라 어느 글꼴에나 있다 — 이모지
-        # 그림문자는 Tk 캔버스에서 네모로 나오는 컴퓨터가 있다.
-        # 목표는 **캐릭터 왼쪽에 제 말풍선**을 갖는다 (요청) — 여기
-        # 머리 위 말풍선은 '오늘 한 줄'만 맡는다.
-        goal9 = ("" if off
-                 else str(p.get("gm") or "").strip()[:self.ROOM_GOAL_N])
-        done9 = bool(goal9) and bool(p.get("gd"))
-        # 마감은 **꺼져 있어도** 보여 준다 (날짜와 무관한 값이다).
-        dleft = self._due_left(str(p.get("dl") or "").strip()) \
-            if p.get("dl") else None
-        msg = (self.ROOM_OFF_MSG if off
-               else str(p.get("m") or "").strip())
-        cx2 = (kx0 + kx1) / 2
         if fl > time.time() - 1.6:
+            # 방금 온 반응 — 잠깐 그 알림이 말풍선 자리를 쓴다
             note = (self._room_note[0]
                     if self._room_note and self._room_note[1] >= fl - 0.3
                     else "!")
-            # 알림 말풍선은 칸 맨 위로 — 연출·얼굴과 안 겹치게
-            ny = ky0 + 16 * k
-            self._rr_soft(cv, cx2 - 26 * k, ny - 12 * k, cx2 + 26 * k,
-                          ny + 12 * k, 12 * k, fill="#ffffff", outline=col,
-                          width=2)
-            cv.create_text(cx2, ny, text=note, font=_cf9(9, True),
-                           fill=self._shade(col, 0.15), tags="dyn")
-        elif msg or dleft is not None:
-            # 오늘 한 줄 — 캐릭터 머리 위 빈자리에 말풍선으로.
-            # 알림이 뜬 동안은 그쪽이 먼저다 (같은 자리라 겹친다).
-            # 캐릭터 머리 위 여백은 칸 위에서 44*k 까지다 (그 아래는 그림).
-            # 말풍선은 꼬리까지 그 안에 들어가야 머리를 안 가린다.
-            f3 = _cf9(10)
-            fD = _cf9(10, True)          # 마감은 **굵게** (요청)
-            fM = _cf9(12, True)          # 동그라미·체크
-            # 안 켠 사람은 글자 앞에 초승달 그림을 붙인다
-            moon = self._safe_str(self._moon_img, 13 * k) if off else None
-            iw = (moon.width() + 5 * k) if moon else 0
-            # 동그라미(목표)는 왼쪽 말풍선으로 옮겼다. **마감은 여기
-            # 남는다** — 왼쪽 말풍선은 얼굴을 안 가리려고 좁아서, 마감까지
-            # 넣으면 목표 글이 두 글자로 잘렸다 (실측).
-            dtxt = self._due_text(dleft) if dleft is not None else ""
-            dw = (self._room_tw(cv, dtxt, fD) + 7 * k) if dtxt else 0
-            mtxt, mw = "", 0
-            # 카드 위쪽 띠에 남은 것은 왼쪽 달력 아이콘뿐이다 (받은 수
-            # 배지는 이름표 옆으로 옮겼다). 그래서 말풍선은 **달력 바로
-            # 뒤부터 오른쪽 끝까지** 다 쓸 수 있다 (요청).
-            # 달력이 있으면 그 **실제 오른쪽 끝** 바로 뒤부터 (요청 —
-            # 딱 붙어도 되니 가려지지만 않게). 손으로 적은 수를 쓰면
-            # 아이콘 크기를 바꿀 때마다 어긋난다.
-            nic9 = self._room_icons_n(slot, p)
-            has_cal = nic9 > 0
-            pad9 = 6 * k
-            lo9 = ((self._room_cal_box(kx0, ky0, k, nic9 - 1)[2] + 3 * k) if has_cal
-                   else kx0 + pad9)
-            hi9 = kx1 - pad9
-            # 흰 판이 글자보다 좌우 14k 씩 더 나간다 — 그만큼 빼야 칸 안에
-            # 든다. **아이콘 폭도 자르기 전에** 뺀다 (예전에는 자른 뒤에
-            # 더해서 초승달 폭만큼 칸 밖으로 나가 있었다).
-            maxhalf = max(10 * k, (hi9 - lo9 - 28 * k) / 2.0)
-            # **자리가 모자라면 앞에 붙는 것부터 접는다.** 전체 보기는 칸
-            # 배율이 0.34까지 내려가서, 다 붙이면 정작 글자가 한 자도 안
-            # 남는다 (실측 — 목표가 통째로 안 보였다). 접는 차례는
-            # 마감 → 동그라미. 동그라미는 눌러야 하는 것이라 끝까지 지킨다.
-            need = 46 * k                # 글자에 남겨 둘 최소 폭
-            if maxhalf * 2 - (iw + dw + mw) < need and dtxt:
-                dtxt, dw = "", 0
-            if maxhalf * 2 - (iw + mw) < need * 0.6 and mtxt:
-                mtxt, mw = "", 0
-            iw = iw + dw + mw            # 자르기 전에 다 더해 둔다
-            room = max(10 * k, maxhalf * 2 - iw)
-            bub = (lo9 + hi9) / 2.0
+            f = F(13, 2)
+            tw = self._room_tw(cv, note, f)
+            x1 = kx1 - 10 * k
+            self._rr_soft(cv, x1 - tw - 24 * k, ky0 + 8 * k, x1, ky0 + 34 * k,
+                          12 * k, fill=P["lamp"])
+            cv.create_text(x1 - 12 * k - tw / 2, ky0 + 21 * k, text=note, font=f,
+                           fill=P["on"], tags="dyn")
+        elif msg:
+            f = F(12.5)
+            y0, y1, x1 = ky0 + 8 * k, ky0 + 35 * k, kx1 - 10 * k
+            room = max(30 * k, x1 - left - 30 * k)
             line = msg
-            while line and self._room_tw(cv, line, f3) > room:
+            while line and self._room_tw(cv, line, f) > room:
                 line = line[:-1]
-            tw3 = self._room_tw(cv, line, f3)
-            cut9 = len(line) < len(msg)
-            ny = ky0 + 19 * k
-            edge = self._tint(col, 0.35)
-            # **글이 길면 양끝까지 채운다** (요청). 짧으면 제 폭 그대로.
-            half = maxhalf if cut9 else (tw3 + iw) / 2
-            self._rr_soft(cv, bub - half - 14 * k, ny - 15 * k,
-                          bub + half + 14 * k, ny + 15 * k, 14 * k,
-                          fill="#ffffff", outline=edge, width=2,
-                          tail=(bub, 9 * k))
-            # 아이콘+글자를 **한 덩어리로 가운데**에. 말풍선이 양끝까지
-            # 늘어나도 글이 왼쪽에 쏠리지 않는다.
-            gx9 = bub - (tw3 + iw) / 2.0
-            if moon:
-                cv.create_image(gx9, ny, image=moon, anchor="w",
-                                tags=("dyn", "moon"))
-                gx9 += moon.width() + 5 * k
-            if dtxt:
-                # 코앞이면 붉게 — 하루 남았는지 한눈에
-                cv.create_text(gx9, ny, text=dtxt, font=fD, anchor="w",
-                               fill=("#d8556b" if dleft <= 1
-                                     else self._shade(col, 0.30)),
-                               tags="dyn")
-                gx9 += dw
-            if mtxt:
-                mx9 = gx9
-                cv.create_text(gx9, ny, text=mtxt, font=fM, anchor="w",
-                               fill=("#3fae7a" if done9
-                                     else self._shade(col, 0.22)),
-                               tags="dyn")
-                gx9 += mw
-                # 누를 자리 — 내 것은 동그라미만 딱, 남의 것은 말풍선 전체.
-                # 내 것을 넓게 잡으면 '오늘 한 줄' 창을 못 열고, 남의 것을
-                # 좁게 잡으면 누르기가 너무 까다롭다.
-                if slot == self.char:
-                    self._goal_hits[slot] = (
-                        (mx9 - 4 * k, ny - 13 * k, mx9 + mw + 2 * k,
-                         ny + 13 * k), "mine")
-                else:
-                    self._goal_hits[slot] = (
-                        (bub - half - 14 * k, ny - 15 * k,
-                         bub + half + 14 * k, ny + 15 * k),
-                        "done" if done9 else "todo")
-            cv.create_text(gx9, ny, text=line, font=f3,
-                           anchor="w", fill=self._shade(col, 0.25),
-                           tags="dyn")
-            # 마감(D-n)을 누를 자리 — 목표 말풍선과 **따로** 잡는다.
-            # 마감은 '아직 안 끝났다'는 뜻이라 언제나 채찍질이다 (요청).
-            if dtxt and slot != self.char:
-                self._due_hits[slot] = (bub - half - 14 * k, ny - 15 * k,
-                                        bub + half + 14 * k, ny + 15 * k)
-            # 목표는 왼쪽 말풍선이 맡는다 — 여기서 또 그리면 단추가 둘이
-            # 된다 (제보: '칭찬' 이 두 개 나왔다).
-            if self._goal_open == slot and slot != self.char \
-                    and self._goal_due:
-                self._safe("goal_act", self._room_goal_act_draw, cv,
-                           kx0, ny, k, col, slot, False)
-            if slot == self.char:      # 표가 피해 갈 자리 (꼬리까지)
-                self._room_msg_box = (bub - half - 14 * k, ny - 15 * k,
-                                      bub + half + 14 * k, ny + 24 * k)
-            # 잘렸으면 커서를 올렸을 때 원문이 옆으로 흐르게 (마퀴).
-            # 전체 보기는 칸이 작아 거의 늘 잘린다 — 이 등록이 없으면
-            # 무슨 말인지 볼 길이 없다 (심플 모드에만 있던 기능).
+            tw = self._room_tw(cv, line, f)
+            x0 = x1 - tw - 22 * k
+            # 꼬리는 캐릭터 머리 쪽으로
+            tx = max(x0 + 14 * k, min(x1 - 14 * k, cx2 + 22 * k))
+            self._rr_soft(cv, x0, y0, x1, y1, 11 * k, fill="#ffffff",
+                          outline=P["line"] if pic is not None else "", width=1,
+                          tail=(tx, 7 * k))
+            cv.create_text(x0 + 11 * k, (y0 + y1) / 2, anchor="w", text=line, font=f,
+                           fill=P["ink"], tags="dyn")
+            if me:
+                self._room_msg_box = (x0, y0, x1, y1 + 7 * k)
+            # 잘렸으면 커서를 올렸을 때 원문이 옆으로 흐르게 (마퀴)
             if len(line) < len(msg):
-                self._room_msg_boxes[slot] = (
-                    bub - half - 14 * k, ny - 15 * k,
-                    bub + half + 14 * k, ny + 15 * k, msg, col, f3[1],
-                    len(f3) > 2 and f3[2] == "bold",
-                    max(0, gx9 - (bub - half - 14 * k)))
-        # 안 켰어도 레벨을 보여 준다 — 명단에 마지막으로 본 값이 실려
-        # 온다(꺼진 사람의 작업 시간이 합계에 남는 것과 같은 이유).
-        lab = "Lv.%d  %s" % (int(p.get("lv") or 1),
-                             str(p.get("n") or "")[:12])
-        f = _cf9(10, True)
-        tw = self._room_tw(cv, lab, f)
-        px0 = (kx0 + kx1) / 2 - tw / 2 - 12 * k
-        py0 = floor + 2 * k
-        self._rr(cv, px0, py0, px0 + tw + 24 * k, py0 + 24 * k, 12 * k,
-                 fill="#ffffff", outline=col, width=2)
-        cv.create_text((kx0 + kx1) / 2, py0 + 12 * k, text=lab, font=f,
-                       fill=P["sub"] if (sleeping or off) else P["ink"],
-                       tags="dyn")
-        # 상태 칩 — 이름 알약 **왼쪽**에 작은 아이콘과 이름 (요청).
-        # '온라인' 은 신호에 안 실리므로 여기서 저절로 안 그려진다.
-        self._safe("chip_tag", self._room_chip_tag,
-                   cv, p, px0, py0, k, col, kx0, slot)
-        if slot != self.char:
-            self._safe("sent_chip", self._room_sent_chip, cv, slot,
-                       px0 + tw + 24 * k, py0, kx1, k, col)
-        else:
-            # 내 카드에는 '보낸 수' 칩이 없다 — 그 자리에 받은 수를 둔다
-            self._safe("inbox_badge", self._room_inbox_badge, cv,
-                       px0 + tw + 24 * k, py0, kx1, k)
-        # 이 자리는 칭호와 접속 여부를 알려 준다. 오늘 한 줄은 캐릭터
-        # 위쪽 빈자리에 말풍선으로 따로 띄운다.
-        # 칭호는 안 켰어도 그대로 — '안 켰어요'는 머리 위 말풍선으로 옮겼다
-        cv.create_text((kx0 + kx1) / 2, py0 + 34 * k,
-                       text=str(p.get("ti") or "")[:14],
-                       font=_cf9(8, True), fill=P["sub"], tags="dyn")
-        # 게이지 왼쪽에 오늘 몇 시간째인지 (3h 13m 꼴, 1시간 전에는 분만)
-        tmin = max(0, int(p.get("t") or 0))
-        tlab = ("%dh %dm" % (tmin // 60, tmin % 60)) if tmin >= 60 \
-            else ("%dm" % tmin)
-        bx0, bx1 = kx0 + 60 * k, kx1 - 42 * k
-        by = py0 + 48 * k
-        cv.create_text(bx0 - 6 * k, by + 5 * k, anchor="e", text=tlab,
-                       font=_cf9(8, True), fill=P["sub"], tags="dyn")
-        # 바탕·테두리·그라데이션 채움을 한 장으로 — 틈이 없다
-        pr = max(0.0, min(1.0, float(p.get("p") or 0)))
-        raw = self._room_raw(slot)
-        if off:
-            raw = self._tint(raw, 0.5)
-        self._safe("soft_btn", self._soft_gauge, cv, bx0, by, bx1,
-                   by + 11 * k, 5 * k, raw, pr, self._tint(col, 0.55))
-        cv.create_text(bx1 + 6 * k, by + 5 * k, anchor="w",
-                       text="%d%%" % (pr * 100), font=_cf9(8, True),
-                       fill=P["sub"], tags="dyn")
+                self._room_msg_boxes[slot] = (x0, y0, x1, y1, msg, col, f[1],
+                                              font_bold(f), 11 * k)
+        if dleft is not None:
+            # 마감 — 한마디가 있으면 그 아래 작게, 없으면 그 자리에
+            dy = ky0 + (52 if msg or fl > time.time() - 1.6 else 21) * k
+            box = self._room_due_pill(cv, kx1 - 10 * k, dy, k,
+                                      ("" if msg else "마감 ") + self._due_text(dleft),
+                                      dleft, P)
+            if not me:
+                self._due_hits[slot] = box
+                if self._goal_open == slot and self._goal_due:
+                    self._safe("goal_act", self._room_goal_act_draw, cv, box[0] - 8 * k,
+                               dy - 4 * k, k, col, slot, False)
         sg = p.get("sg")
-        has_song = isinstance(sg, dict) and self._song_ok(sg.get("u"))
-        if goal9:          # 마감만 있는 사람은 위 말풍선이 맡는다
-            self._safe("room_goal", self._room_goal_draw, cv, p,
-                       kx0, ky0, kx1, ky1, k, col, slot,
-                       goal9, done9, dleft, has_song)
-        if has_song:
+        if isinstance(sg, dict) and self._song_ok(sg.get("u")):
             self._safe("room_song", self._room_song_draw,
                        cv, p, kx0, ky0, kx1, ky1, k, col, slot)
-        # 자는 표시는 seat_idle 그림에 이미 들어 있다 (여기서 또 그리면 겹친다)
-        if slot == self.char:
+        # ── 무대 아래 — 왼쪽 주고받은 수 / 오른쪽 집(마이 보드) ──
+        if me:
+            self._safe("inbox_badge", self._room_inbox_badge, cv, kx0 + 9 * k,
+                       sy1 - 21 * k, k, P)
             self._room_inbox_card = (kx0, ky0, kx1, ky1)
-            self._safe("room_cal", self._room_cal_draw,
-                       cv, kx0, ky0, k, self._room_raw(slot))
+            self._safe("room_cal", self._room_home_btn, cv, kx1 - 22 * k,
+                       sy1 - 21 * k, 26 * k, k, P, None)
         else:
-            if self._bv_has(p):
-                # 보드를 보여 주는 사람 — 집 아이콘 (누르면 그 사람의 마이 보드 · 요청)
-                self._safe("room_bd2", self._room_cal_draw,
-                           cv, kx0, ky0, k, self._room_raw(slot), slot, "board", 0)
+            self._safe("sent_chip", self._room_sent_chip, cv, slot, kx0 + 9 * k,
+                       sy1 - 21 * k, k, P)
+            if self._bv_has(p):              # 보드를 보여 주는 사람 (요청)
+                self._safe("room_bd2", self._room_home_btn, cv, kx1 - 22 * k,
+                           sy1 - 21 * k, 26 * k, k, P, slot)
             if isinstance(p.get("cal"), dict):
-                # 도장판을 공개한 사람 — 아이콘은 없다 (요청). 그 사람의 보드 머리에서 연다
+                # 도장판을 공개한 사람 — 그 사람의 보드 머리에서 연다 (요청)
                 self._room_cal_data[slot] = p["cal"]
+        # ── 아래 — 이름·레벨·시간 / 칭호·오늘 목표 / 막대 ──
+        x0, x1 = kx0 + 13 * k, kx1 - 13 * k
+        ya, yb, yc = sy1 + 19 * k, sy1 + 40 * k, sy1 + 59 * k
+        ft, fn, fl9 = F(15, 2), F(16, 2), F(12)
+        tlab = self._hm_ko(p.get("t"))
+        tw = self._room_tw(cv, tlab, ft)
+        cv.create_text(x1, ya, anchor="e", text=tlab, font=ft, fill=P["ink"],
+                       tags="dyn")
+        lv = "Lv.%d" % max(1, int(p.get("lv") or 1))
+        lw = self._room_tw(cv, lv, fl9)
+        nw = 0
+        if me:
+            fm = F(11, 2)
+            nw = self._room_tw(cv, "나", fm) + 12 * k + 6 * k
+        name = str(p.get("n") or "")[:12]
+        room = x1 - x0 - tw - lw - nw - 16 * k
+        while len(name) > 1 and self._room_tw(cv, name, fn) > room:
+            name = name[:-1]
+        cv.create_text(x0, ya, anchor="w", text=name, font=fn, fill=P["ink"],
+                       tags="dyn")
+        x = x0 + self._room_tw(cv, name, fn) + 6 * k
+        if me:
+            self._rr_soft(cv, x, ya - 9 * k, x + nw - 6 * k, ya + 9 * k, 6 * k,
+                          fill=P["lamp"])
+            cv.create_text(x + (nw - 6 * k) / 2, ya, text="나", font=fm, fill=P["on"],
+                           tags="dyn")
+            x += nw
+        cv.create_text(x, ya, anchor="w", text=lv, font=fl9, fill=P["sub"], tags="dyn")
+        goal9 = str(p.get("gm") or "").strip()[:self.ROOM_GOAL_N]
+        gx = x1
+        if goal9:
+            gx = self._safe_num(self._room_goal_draw, cv, p, x0, yb, x1, k, col, slot,
+                                goal9, bool(p.get("gd")), P) or x1
+        ti = str(p.get("ti") or "")[:14]
+        while ti and self._room_tw(cv, ti, fl9) > gx - x0 - (10 * k if goal9 else 0):
+            ti = ti[:-1]
+        cv.create_text(x0, yb, anchor="w", text=ti, font=fl9, fill=P["sub"], tags="dyn")
+        pr = max(0.0, min(1.0, float(p.get("p") or 0)))
+        self._soft_gauge(cv, x0, yc - 3 * k, x1 - 38 * k, yc + 3 * k, 3 * k,
+                         "#6cc58a" if pr >= 1.0 else self._room_raw(slot), pr, P["track"])
+        cv.create_text(x1, yc, anchor="e", text="%d%%" % int(pr * 100), font=fl9,
+                       fill="#2f8a50" if pr >= 1.0 else P["sub"], tags="dyn")
         self._room_hit.append((kx0, ky0, kx1, ky1, slot, sleeping))
 
     BADGE_TAGS = ("dyn", "ui")   # 스티커 위로 올라가야 눌린다 (달력과 같다)
 
     def _badge_font(self, k):
-        """배지 글꼴 — **칸 배율(k)** 을 따른다.
+        """받은 수 배지 글꼴 — 칸 배율(k)을 따른다."""
+        return self._room_px(13, k, 2)
 
-        예전에는 `self._uf(8, True)`(= ui_k) 라, 전체 보기에서 칸이
-        0.34배까지 줄어도 글자만 그대로 남아 상자 밖으로 나갔다.
-        """
-        return (UI_FONT, max(6, int(round(8 * k))), "bold")
-
-    def _room_badge_w(self, cv, k):
-        """하트 배지가 차지하는 가로 폭 (배지가 없으면 0).
-
-        말풍선이 이 폭을 **미리 비켜 두게** 하려고 따로 뺐다.
-        """
-        try:
-            n = len(self._inbox_get().get("list") or [])
-        except Exception:
-            return 0.0
-        if not n:
-            return 0.0
-        txt = "\u2665%d" % min(n, 99)
-        # **그림 폭이 아니라 클릭 상자 폭**으로 잡는다. 상자는 그림보다
-        # 왼쪽으로 5k 넓어서(`_room_inbox_hit`), 그림만 기준으로 비켜 두면
-        # 말풍선 오른쪽 끝이 상자 안에 몇 px 걸친다.
-        return self._room_tw(cv, txt, self._badge_font(k)) + 28 * k
-
-    def _room_inbox_badge(self, cv, x0, py0, kx1, k):
-        """내 칸 — 오늘 받은 수. **이름표 바로 오른쪽**에 (요청).
-
-        예전에는 카드 오른쪽 위에 있었는데, 오늘 한 줄이 길면 말풍선을
-        피해 아래로 내려가고 그 자리가 하필 노래 말풍선 자리라 **눌러도
-        유튜브가 열렸다** (제보). 위쪽 붙박이로 바꿔 봤지만 이번에는
-        말풍선이 쓸 폭을 그만큼 빼앗았다. 아예 위쪽 띠를 비우고, 남의
-        카드에서 '보낸 수'가 붙는 그 자리로 옮겼다 — 내 카드에는 그 칩이
-        없어 비어 있는 자리다.
-
-        자리 규칙은 `_room_sent_chip` 과 같다. 이름을 덮느니 안 그린다.
-        """
+    def _room_inbox_badge(self, cv, x0, cy, k, P):
+        """내 칸 — 오늘 받은 반응 수. 누르면 목록이 펼쳐진다."""
         self._room_inbox_hit = None
         n = len(self._inbox_get().get("list") or [])
         if not n:
             return
         f = self._badge_font(k)
-        x0 = x0 + 4 * k
-        for txt in ("\u2665%d" % min(n, 99), "\u2665"):
-            w = self._room_tw(cv, txt, f) + 14 * k
-            if x0 + w <= kx1 - 6 * k:
-                break
-        else:
-            return
-        y0, h = py0 + 3 * k, 18 * k
-        self._rr(cv, x0, y0, x0 + w, y0 + h, h / 2, fill="#ffffff",
-                 outline="#ff8fb8", width=2, tags=self.BADGE_TAGS)
-        cv.create_text(x0 + w / 2, y0 + h / 2, text=txt,
-                       font=f, fill="#ff6f9f", tags=self.BADGE_TAGS)
+        txt = "%d" % min(n, 99)
+        w = self._room_tw(cv, txt, f) + 30 * k
+        self._rr_soft(cv, x0, cy - 13 * k, x0 + w, cy + 13 * k, 9 * k, fill=P["card"],
+                      tags=self.BADGE_TAGS)
+        self._bd_put(cv, ("hrt", int(12 * k)), lambda: self._heart_pil(
+            int(12 * k), "#e0628a"), x0 + 14 * k, cy, anchor="center",
+            tags=self.BADGE_TAGS)
+        cv.create_text(x0 + 23 * k, cy, anchor="w", text=txt, font=f, fill="#b83d66",
+                       tags=self.BADGE_TAGS)
         if self._inbox_unread():
-            self._oval(cv, x0 + w - 5 * k, y0 - 4 * k,
-                           x0 + w + 4 * k, y0 + 5 * k,
-                           fill="#ff4d6d", outline="#ffffff", width=2,
-                           tags=self.BADGE_TAGS)
-        self._room_inbox_hit = (x0 - 5 * k, y0 - 5 * k,
-                                x0 + w + 6 * k, y0 + h + 5 * k)
+            self._oval(cv, x0 + w - 5 * k, cy - 17 * k, x0 + w + 4 * k, cy - 8 * k,
+                       fill="#ff4d6d", outline="#ffffff", width=2, tags=self.BADGE_TAGS)
+        self._room_inbox_hit = (x0 - 4 * k, cy - 17 * k, x0 + w + 5 * k, cy + 16 * k)
 
     def _song_marquee(self, slot, title, w, h, col, now, pt=0, bold=True):
         """호버 중인 노래 말풍선 — 제목이 흐른다 (범용 _mq_bubble 위임)."""
@@ -58573,7 +58674,7 @@ class Mascot:
             fpx = max(8, int(round(float(pt) * self._tk_ppp()))) * S
         else:
             fpx = max(10, int(h * 0.56)) * S
-        key = ("strip", title, fpx, bool(bold))
+        key = ("strip", title, fpx, int(bold), bool(body), col if body else self.card["text"])
         strip = self._mq_cache.get(key)
         if strip is None:
             try:
@@ -58581,10 +58682,7 @@ class Mascot:
                 try:
                     # 원래 글자가 보통 굵기면 보통 판을 쓴다 — 늘 굵은 판을
                     # 쓰면 커서를 올릴 때 글씨가 굵어진다 (제보).
-                    font = ImageFont.truetype(
-                        os.path.join(self.dir, "fonts",
-                                     "Pretendard-Bold.otf" if bold
-                                     else "Pretendard-Regular.otf"), fpx)
+                    font = ImageFont.truetype(self._font_file(bold, title), fpx)
                 except Exception:
                     font = ImageFont.load_default()
                 probe = Image.new("RGBA", (4, 4))
@@ -58594,7 +58692,8 @@ class Mascot:
                                   (0, 0, 0, 0))
                 ImageDraw.Draw(strip).text(
                     (0, int(fpx * 0.12)), title, font=font,
-                    fill=self._shade(col, 0.15))
+                    fill=self._shade(col, 0.15) if body
+                    else _dk_text(self.card["text"]))
             except Exception:
                 strip = False
             if len(self._mq_cache) > 24:      # 열쇠가 여러 갈래다 (지뢰 18)
@@ -58632,7 +58731,7 @@ class Mascot:
                 y0b = (h - bh) // 2
                 ImageDraw.Draw(tpl).rectangle(
                     [pl * S, y0b * S, (w - pad) * S - 1,
-                     (y0b + bh) * S - 1], fill="#ffffff")
+                     (y0b + bh) * S - 1], fill=_dk("#ffffff"))
             self._mq_cache[tkey] = tpl
         # 끝까지 흐르면 **처음으로 되돌아가** 다시 흐른다 (제보).
         # 예전에는 띠를 이어 붙여 무한히 옆으로 흘렸는데, 그러면 끝과
@@ -58665,309 +58764,103 @@ class Mascot:
         self._mq_img = ImageTk.PhotoImage(im)
         return self._mq_img
 
-    # 자리는 사용자가 그려 준 그림을 픽셀로 재서 맞췄다 —
-    # 세로 중심 ky0+56k, 왼쪽 끝은 칸 왼쪽에 거의 붙는다.
-    ROOM_GOAL_Y = 49        # 목표 말풍선의 세로 자리 (칸 위에서 몇 k)
-    ROOM_GOAL_OUT = 6       # 칸 왼쪽으로 얼마나 삐져나가나 (요청 — 조금 OK)
-    ROOM_GOAL_R = 0.62      # 오른쪽 끝 — 칸 폭의 몇 할까지 (얼굴 앞)
-    ROOM_GOAL_R_SONG = 0.50  # 노래 말풍선이 있으면 그 앞에서 멈춘다
+    def _room_goal_draw(self, cv, p, x0, cy, x1, k, col, slot, goal9, done9, P):
+        """'오늘 목표' 한 줄 — 칭호 줄 오른쪽 끝에 동그라미(체크)와 함께.
 
-    def _room_goal_draw(self, cv, p, kx0, ky0, kx1, ky1, k, col, slot,
-                        goal9, done9, dleft, has_song=False):
-        """카드 **왼쪽**의 '오늘 목표' 말풍선 (요청 — 한 줄과 자리를 나눴다).
-
-        예전에는 목표와 한 줄이 머리 위 말풍선 하나를 다퉈서, 목표를 쓰면
-        한 줄이 물러났다. 이제 한 줄은 제자리에 두고 목표는 캐릭터 왼쪽에
-        제 말풍선을 갖는다. 글꼴·높이·테두리는 위 말풍선과 똑같다 (요청).
+        내 것은 동그라미를 눌러 해냈다/아직을 바꾸고, 남의 것은 눌러서 칭찬이나
+        채찍질을 보낸다. 글의 왼쪽 끝 x 를 돌려준다.
         """
-        def _cf9(size, bold=False):
-            n9 = max(6, int(round(size * k)))
-            return (UI_FONT, n9, "bold") if bold else (UI_FONT, n9)
-        f3 = _cf9(10)
-        fD = _cf9(10, True)          # 마감은 굵게 (위 말풍선과 같다)
-        fM = _cf9(12, True)          # 동그라미·체크
-        dtxt, dw = "", 0        # 마감은 위 말풍선이 맡는다
-        mtxt = ("✔" if done9 else "○") if goal9 else ""
-        mw = (self._room_tw(cv, mtxt, fM) + 7 * k) if mtxt else 0
-        # **캐릭터를 덜 가리도록 왼쪽으로 삐져나간다** (요청). 칸 밖으로
-        # 조금 나가도 되니, 그만큼 오른쪽 끝을 얼굴 앞에서 멈춘다.
-        # 맨 왼쪽 칸에서는 창 밖으로 나가 잘리므로 거기서만 붙여 세운다.
-        x0 = max(2.0, kx0 - self.ROOM_GOAL_OUT * k)
-        # 노래 말풍선(오른쪽 위)과 세로가 겹치므로, 노래가 있으면 그 앞에서
-        # 멈춘다 — 안 그러면 둘이 서로를 덮는다.
-        r9 = self.ROOM_GOAL_R_SONG if has_song else self.ROOM_GOAL_R
-        wide = max(34 * k, kx0 + (kx1 - kx0) * r9 - x0)
-        # 자리가 아주 좁으면(전체 보기는 칸 배율 0.34) 동그라미를 접는다.
-        if mtxt and wide - mw < 20 * k:
-            mtxt, mw = "", 0
-        room = max(9 * k, wide - dw - mw - 28 * k)
+        f = self._room_px(12, k, True)
+        room = (x1 - x0) * 0.66 - 18 * k
         line = goal9
-        while line and self._room_tw(cv, line, f3) > room:
+        while line and self._room_tw(cv, line, f) > room:
             line = line[:-1]
-        tw3 = self._room_tw(cv, line, f3)
-        x1 = x0 + tw3 + dw + mw + 28 * k
-        ny = ky0 + self.ROOM_GOAL_Y * k
-        edge = self._tint(col, 0.35)
-        # 꼬리는 말풍선 **오른쪽**에 (요청 — 캐릭터가 그쪽에 있다).
-        # 기울기도 오른쪽으로 뒤집는다(tail_dir=1) — 원래 꼬리는 늘 왼쪽으로
-        # 기울어 있어서, 그대로 오른쪽 끝에 달면 방향이 반대가 된다.
-        self._rr_soft(cv, x0, ny - 15 * k, x1, ny + 15 * k, 14 * k,
-                      fill="#ffffff", outline=edge, width=2,
-                      tail=(x1 - 16 * k, 9 * k), tail_dir=1)
-        gx9 = x0 + 14 * k
-        if dtxt:
-            cv.create_text(gx9, ny, text=dtxt, font=fD, anchor="w",
-                           fill=("#d8556b" if dleft <= 1
-                                 else self._shade(col, 0.30)), tags="dyn")
-            gx9 += dw
-        if mtxt:
-            mx9 = gx9
-            cv.create_text(gx9, ny, text=mtxt, font=fM, anchor="w",
-                           fill=("#3fae7a" if done9
-                                 else self._shade(col, 0.22)), tags="dyn")
-            gx9 += mw
-            # 누를 자리 — 내 것은 동그라미만 딱, 남의 것은 말풍선 전체.
-            # 내 것을 넓게 잡으면 '오늘 한 줄' 창을 못 열고, 남의 것을
-            # 좁게 잡으면 누르기가 너무 까다롭다.
-            if slot == self.char:
-                self._goal_hits[slot] = (
-                    (mx9 - 4 * k, ny - 13 * k, mx9 + mw + 2 * k,
-                     ny + 13 * k), "mine")
-            else:
-                self._goal_hits[slot] = (
-                    (x0, ny - 15 * k, x1, ny + 15 * k),
-                    "done" if done9 else "todo")
-        if line:
-            cv.create_text(gx9, ny, text=line, font=f3, anchor="w",
-                           fill=self._shade(col, 0.25), tags="dyn")
-        # 잘렸으면 커서를 올렸을 때 원문이 옆으로 흐르게 (마퀴).
-        # 한마디·노래와 같은 표를 쓰되 열쇠를 갈라 둔다 — 한 칸에
-        # 말풍선이 둘이라 slot 하나로는 서로를 덮는다.
-        if goal9 and len(line) < len(goal9):
+        tw = self._room_tw(cv, line, f)
+        gx = x1 - tw - 18 * k
+        r = 6.5 * k
+        ox = gx + r
+        if done9:
+            self._soft_dot(cv, ox, cy, r, "#4fb37c")
+            self._bd_ic(cv, "l_check", ox, cy, 10 * k, "#ffffff", tags="dyn")
+        else:
+            self._soft_dot(cv, ox, cy, r, P["card"], outline=P["sub"],
+                           width=max(1, 1.5 * k))
+        cv.create_text(gx + 18 * k, cy, anchor="w", text=line, font=f,
+                       fill="#2f8a50" if done9 else P["ink"], tags="dyn")
+        if slot == self.char:
+            self._goal_hits[slot] = ((gx - 5 * k, cy - 11 * k, gx + 17 * k,
+                                      cy + 11 * k), "mine")
+        else:
+            self._goal_hits[slot] = ((gx - 5 * k, cy - 11 * k, x1 + 4 * k,
+                                      cy + 11 * k), "done" if done9 else "todo")
+        if len(line) < len(goal9):         # 잘렸으면 커서를 올렸을 때 흐른다
             self._room_msg_boxes[(slot, "goal")] = (
-                x0, ny - 15 * k, x1, ny + 15 * k, goal9, col, f3[1],
-                len(f3) > 2 and f3[2] == "bold", max(0, gx9 - x0))
-        # 남의 목표를 눌렀으면 그 아래에 '보낼까요?' 단추를 띄운다
-        if self._goal_open == slot and slot != self.char and goal9 \
-                and not self._goal_due:
-            self._safe("goal_act", self._room_goal_act_draw, cv,
-                       kx0, ny, k, col, slot, done9)
+                gx + 14 * k, cy - 10 * k, x1 + 4 * k, cy + 10 * k, goal9, col, f[1],
+                font_bold(f), 4 * k)
+        if self._goal_open == slot and slot != self.char and not self._goal_due:
+            self._safe("goal_act", self._room_goal_act_draw, cv, gx - 8 * k,
+                       cy - 62 * k, k, col, slot, done9)
+        return gx
 
-    ROOM_SONG_W = 0.38      # 노래 말풍선 폭 — 칸 폭의 몇 할 (제목과 무관).
-    #                         위 말풍선 꼬리(칸 한가운데)를 피할 만큼 좁게.
-    ROOM_SONG_OUT = 10      # 칸 오른쪽으로 얼마나 삐져나가나 (요청)
+    ROOM_SONG_W = 0.40      # 노래 알약의 폭 상한 — 칸 폭의 몇 할
 
     def _room_song_draw(self, cv, p, kx0, ky0, kx1, ky1, k, col, slot):
-        """카드 오른쪽 여백의 노래 말풍선 — 누르면 유튜브로 간다."""
-        def _cf9(size, bold=False):
-            n9 = max(6, int(round(size * k)))
-            return (UI_FONT, n9, "bold") if bold else (UI_FONT, n9)
+        """무대 왼쪽, 상태 아래의 노래 알약 — 누르면 유튜브로 간다."""
         sg = p["sg"]
         title = str(sg.get("t") or "노래 들으러 가기")
-        f = _cf9(8, True)
-        h = 20 * k
-        # 칸 밖으로 조금 나간다 (요청). 맨 오른쪽 칸에서는 창 밖으로
-        # 나가 잘리므로 거기서만 안으로 들인다.
-        x1 = kx1 + self.ROOM_SONG_OUT * k
-        try:
-            lim = float(cv.winfo_width() or 0)
-            if lim > 8:
-                x1 = min(x1, lim - 2)
-        except Exception:
-            x1 = kx1 - 6 * k
-        # **폭을 고정한다** (요청). 예전에는 제목 길이대로 좌우로 늘어나
-        # 카드마다 들쭉날쭉했고, 긴 제목은 칸 왼쪽까지 뻗어 목표 말풍선과
-        # 부딪혔다. 이제 칸 폭의 정해진 몫만 쓰고 넘치면 … 로 줄인다.
-        x0 = x1 - (kx1 - kx0) * self.ROOM_SONG_W
-        room = (x1 - x0) - 14 * k
+        f = self._room_px(11.5, k, True)
+        x0, y0, h = kx0 + 10 * k, ky0 + 36 * k, 23 * k
+        # 폭에는 상한만 둔다 — 넘치면 … 로 줄이고, 커서를 올리면 흐른다
+        room = (kx1 - kx0) * self.ROOM_SONG_W - 16 * k
         txt = "\u266a " + title
         if self._room_tw(cv, txt, f) > room:
-            while title and self._room_tw(
-                    cv, "\u266a " + title + "…", f) > room:
+            while title and self._room_tw(cv, "\u266a " + title + "…", f) > room:
                 title = title[:-1]
             txt = "\u266a " + title + "…"
         tw = self._room_tw(cv, txt, f)
-        y0 = ky0 + 34 * k                # 하트 배지 아래, 오른쪽 여백
-        edge = self._tint(col, 0.35)
-        self._rr_soft(cv, x0, y0, x1, y0 + h, h / 2, fill="#ffffff",
-                      outline=edge, width=1, tail=(x0 + 16 * k, 7 * k))
-        cv.create_text((x0 + x1) / 2, y0 + h / 2, text=txt, font=f,
-                       fill=self._shade(col, 0.15), tags="dyn")
+        x1 = x0 + tw + 16 * k
+        self._rr_soft(cv, x0, y0, x1, y0 + h, 9 * k, fill="#ffffff")
+        cv.create_text(x0 + 8 * k, y0 + h / 2, anchor="w", text=txt, font=f,
+                       fill=self.card["text"], tags="dyn")
         # 하트 수는 주인이 센 값과 '좋아요 표식을 실은 자리 수' 중 큰 쪽
         # (_song_like_n). 내가 누른 것은 내 화면에서 바로 찍힌다 (최소 1).
         lk = self._song_like_n(slot, sg)
-        if lk > 0:                       # 좋아요 하트 — 말풍선 오른쪽 위
-            # 글꼴의 ♥ 글자는 기계마다 높낮이가 달라 배지 안에서 떠 보인다.
-            # 하트를 도형으로 그리고, 하트+숫자 묶음을 재서 정중앙에 놓는다.
-            pink = "#f7a8bc"
-            num = str(min(lk, 99))
-            f2 = _cf9(6, True)
+        if lk > 0:
+            num, f2 = str(min(lk, 99)), self._room_px(10.5, k, 2)
             nw = self._room_tw(cv, num, f2)
-            hw = 7 * k                   # 하트 폭
-            gap = 1.5 * k
-            bx = x1 - 4 * k
-            cy2 = y0 - 2 * k
-            bh = 7 * k                   # 배지 반높이
-            half = (hw + gap + nw) / 2 + 4.5 * k
-            self._rr(cv, bx - half, cy2 - bh, bx + half, cy2 + bh, bh,
-                     fill="#ffffff", outline=self._tint(col, 0.35), width=1)
-            hx = bx - (hw + gap + nw) / 2 + hw / 2   # 하트 중심 x
-            r2 = hw * 0.27               # 봉우리 원 반지름
-            ty = cy2 - hw * 0.18         # 봉우리 원 중심 y
-            for sx in (-1, 1):
-                self._oval(cv, hx + sx * hw * 0.23 - r2, ty - r2,
-                               hx + sx * hw * 0.23 + r2, ty + r2,
-                               fill=pink, width=0, tags="dyn")
-            # outline="" 필수 — 맥 Tk9 는 width=0 이어도 기본 검정
-            # 외곽선을 헤어라인으로 그려서, 작은 삼각형이 통째로 까맣게
-            # 보인다 (사가 제보 '하트 아래가 까만 삼각형' — CI 캡처 재현)
-            self._poly_soft(cv, hx - hw * 0.47, ty + r2 * 0.35,
-                            hx + hw * 0.47, ty + r2 * 0.35,
-                            hx, cy2 + hw * 0.52,
-                            fill=pink, outline="", width=0, tags="dyn")
-            cv.create_text(hx + hw / 2 + gap, cy2, text=num, font=f2,
-                           fill=pink, anchor="w", tags="dyn")
-        self._room_song_hits[slot] = ((x0 - 3 * k, y0 - 3 * k,
-                                       x1 + 3 * k, y0 + h + 3 * k),
-                                      str(sg.get("u")))
-        self._room_song_box[slot] = (x0, y0, x1, y0 + h,
-                                     str(sg.get("t") or ""), col, f[1],
-                                     len(f) > 2 and f[2] == "bold")
+            hw = nw + 22 * k
+            hx, hy = x0 + 8 * k, y0 + h + 9 * k
+            self._rr_soft(cv, hx - 4 * k, hy - 8 * k, hx - 4 * k + hw, hy + 8 * k,
+                          8 * k, fill="#ffffff")
+            self._bd_put(cv, ("hrt", int(10 * k)), lambda: self._heart_pil(
+                int(10 * k), "#e0628a"), hx + 6 * k, hy, anchor="center", tags="dyn")
+            cv.create_text(hx + 13 * k, hy, anchor="w", text=num, font=f2,
+                           fill="#b83d66", tags="dyn")
+        self._room_song_hits[slot] = ((x0 - 3 * k, y0 - 2 * k, x1 + 3 * k,
+                                       y0 + h + 2 * k), str(sg.get("u")))
+        self._room_song_box[slot] = (x0, y0, x1, y0 + h, str(sg.get("t") or ""), col,
+                                     f[1], font_bold(f))
         self._room_song_slots.add(slot)
+
+    @staticmethod
+    def _heart_pil(d, col):
+        """채운 하트 한 장 (4배 → 줄임)."""
+        n = max(4, int(d)) * 4
+        im = Image.new("RGBA", (n, n), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(im)
+        pts = []
+        for i in range(60):
+            t = math.tau * i / 60.0
+            x = 16 * math.sin(t) ** 3
+            y = (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t)
+                 - math.cos(4 * t))
+            pts.append((n / 2.0 + x * n / 35.0, n / 2.0 - (y + 2.4) * n / 35.0))
+        dr.polygon(pts, fill=col)
+        return im.resize((n // 4, n // 4), Image.LANCZOS)
 
     CAL_TAGS = ("dyn", "ui")     # 아이콘은 스티커 위로 (제보)
 
-    CAL_S = 0.72             # 달력 아이콘 크기 배율 (요청 — 더 작게)
-    CAL_PAD = 6              # 카드 왼쪽·위 모서리에서 떨어진 거리 (k 배)
 
-    def _room_cal_img(self, col, px):
-        """달력 아이콘 한 장 — PIL 로 구워 얹는다.
-
-        예전에는 캔버스 도형(둥근 네모 + 선 + 점)으로 그렸는데 모서리가
-        계단지고, 고리 두 개가 본체 위로 툭 튀어나와 보였다 (제보:
-        "삐죽 튀어나오고 못생겼다"). 세 배로 그려 줄이면 가장자리가
-        곱고, 고리를 본체에 **걸쳐** 붙일 수 있다.
-        """
-        px = max(10, int(px))
-        key = ("cal", str(col), px)
-        got = self._soft_cache.get(key)
-        if got is not None:
-            return got
-        S = 3
-        W = px * S
-        line = _g2_rgb(self._shade(col, 0.20)) + (255,)
-        face = _g2_rgb(col) + (255,)
-        dot = _g2_rgb(self._tint(col, 0.34)) + (255,)
-        im = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        lw = max(2, int(round(W * 0.062)))
-        top = W * 0.155                    # 고리가 걸릴 자리를 위에 남긴다
-        bx0, bx1 = W * 0.045, W * 0.955
-        by1 = W * 0.965
-        r9 = W * 0.20                      # 둥글수록 귀엽다
-        # ① 고리 둘 — **본체 위에 걸쳐** 놓는다. 예전처럼 완전히 위로
-        #    빼면 가늘고 긴 막대가 튀어나온 것처럼 보인다.
-        rr = W * 0.062
-        for gx in (W * 0.325, W * 0.675):
-            d.rounded_rectangle([gx - rr, top - W * 0.115,
-                                 gx + rr, top + W * 0.115],
-                                rr, fill=line)
-        # ② 몸통 (흰 판)
-        d.rounded_rectangle([bx0, top, bx1, by1], r9, fill=(255, 255, 255,
-                                                            255))
-        # ③ 머리띠 — 위쪽 모서리만 둥근 색 띠
-        hh = top + W * 0.255
-        d.rounded_rectangle([bx0, top, bx1, hh + r9], r9, fill=face)
-        d.rectangle([bx0, hh, bx1, hh + r9], fill=(255, 255, 255, 255))
-        # ④ 날짜 점 — 두 줄 세 칸
-        for row in range(2):
-            for c9 in range(3):
-                cx9 = W * (0.285 + c9 * 0.215)
-                cy9 = hh + W * (0.155 + row * 0.205)
-                rd = W * 0.058
-                d.ellipse([cx9 - rd, cy9 - rd, cx9 + rd, cy9 + rd], fill=dot)
-        # ⑤ 테두리는 맨 위에 — 띠와 점이 선을 안 덮는다
-        d.rounded_rectangle([bx0, top, bx1, by1], r9, outline=line, width=lw)
-        got = ImageTk.PhotoImage(im.resize((px, px), Image.LANCZOS))
-        if len(self._soft_cache) > 300:          # 상한 (지뢰 18)
-            for k2 in list(self._soft_cache)[:150]:
-                self._soft_cache.pop(k2, None)
-        self._soft_cache[key] = got
-        return got
-
-    def _room_board_img(self, col, px):
-        """홈 내 칸의 마이 보드 아이콘 — 평범한 '홈' 집 모양 (요청). 달력 아이콘과 같은 결로
-        흰 둥근 판 위에 테마색 집."""
-        px = max(10, int(px))
-        key = ("boardic", str(col), px)
-        got = self._soft_cache.get(key)
-        if got is not None:
-            return got
-        S = 3
-        W = px * S
-        line = _g2_rgb(self._shade(col, 0.20)) + (255,)
-        face = _g2_rgb(col) + (255,)
-        im = Image.new("RGBA", (W, W), (0, 0, 0, 0))
-        d = ImageDraw.Draw(im)
-        lw = max(2, int(round(W * 0.062)))
-        r9 = W * 0.2
-        d.rounded_rectangle([W * .045, W * .045, W * .955, W * .955], r9, fill=(255, 255, 255, 255))
-        _pm_glyph(d, "home", W / 2.0, W / 2.0 + W * 0.02, W * 0.34, face, (255, 255, 255, 255))
-        d.rounded_rectangle([W * .045, W * .045, W * .955, W * .955], r9, outline=line, width=lw)
-        got = ImageTk.PhotoImage(im.resize((px, px), Image.LANCZOS))
-        if len(self._soft_cache) > 300:
-            for k2 in list(self._soft_cache)[:150]:
-                self._soft_cache.pop(k2, None)
-        self._soft_cache[key] = got
-        return got
-
-    CAL_S = 0.72             # 달력 아이콘 크기 배율 (요청 — 더 작게)
-    CAL_PAD = 6              # 카드 왼쪽·위 모서리에서 떨어진 거리 (k 배)
-
-    def _room_icons_n(self, slot, p):
-        """그 칸 왼쪽 위에 서는 아이콘 수 (집·달력) — 그리는 쪽과 비켜 서는 쪽이 같이 본다."""
-        if slot == self.char:
-            return 1
-        return int(self._bv_has(p))          # 도장판은 그 사람의 보드 머리에서 연다 (요청)
-
-    def _room_cal_box(self, kx0, ky0, k, idx=0):
-        """달력 아이콘이 차지하는 네모.
-
-        **그리는 쪽과 비켜 서는 쪽(말풍선)이 같은 값을 본다.** 예전에는
-        달력이 제 안에서 자리를 정하고 말풍선은 손으로 적은 수를 비켜
-        서고 있어서, 한쪽만 고치면 말풍선이 아이콘 뒤로 들어갔다.
-        """
-        r = 10 * k * self.CAL_S
-        x0 = kx0 + self.CAL_PAD * k + idx * (2 * r + 4 * k)
-        y0 = ky0 + self.CAL_PAD * k
-        return (x0, y0, x0 + 2 * r, y0 + 2 * r)
-
-    def _room_cal_draw(self, cv, kx0, ky0, k, col, slot=None, kind=None, idx=0):
-        """내 칸 왼쪽 위의 달력 아이콘. 누르면 이 달의 도장판이 열린다.
-        kind="board" 면 집 아이콘 — 남의 칸이면 그 사람의 마이 보드가 열린다 (요청)."""
-        x0, y0, x1, y1 = self._room_cal_box(kx0, ky0, k, idx)
-        if kind == "board" or (slot is None and self._board_on()):
-            # 내 칸 — 마이 보드 아이콘 (요청: 도장판 자리에). 도장판은 보드 안 단추로.
-            img = self._safe_str(self._room_board_img, col, int(round(x1 - x0)))
-        else:
-            img = self._safe_str(self._room_cal_img, col, int(round(x1 - x0)))
-        if img:                              # 지뢰 63 — 실패하면 "" 가 온다
-            cv.create_image(x0, y0, image=img, anchor="nw",
-                            tags=self.CAL_TAGS)
-        else:                                # 못 구우면 옛 방식으로 물러난다
-            self._rr(cv, x0, y0, x1, y1, 4 * k, fill="#ffffff",
-                     outline=self._shade(col, 0.12), width=2,
-                     tags=self.CAL_TAGS)
-        box = (x0 - 4 * k, y0 - 4 * k, x1 + 4 * k, y1 + 4 * k)
-        if slot is None:
-            self._room_cal_btn = box
-        elif kind == "board":
-            # 옆 아이콘과 누르는 자리가 안 겹치게 좌우는 덜 넓힌다
-            self._room_board_btns[slot] = (x0 - 2 * k, y0 - 4 * k, x1 + 2 * k, y1 + 4 * k)
-        elif idx:
-            self._room_cal_btns[slot] = (x0 - 2 * k, y0 - 4 * k, x1 + 4 * k, y1 + 4 * k)
-        else:
-            self._room_cal_btns[slot] = box
 
     # ── 도장판 ───────────────────────────────────────────────────────
     STAMP_TIERS = ((8 * 3600, "gold"), (4 * 3600, "flower"),
@@ -59490,20 +59383,21 @@ class Mascot:
         self._safe("room_snd", self._room_sound)
 
     def _room_goal_act_draw(self, cv, kx0, ny, k, col, slot, done):
-        """남의 목표 말풍선을 누르면 그 아래에 뜨는 작은 단추.
+        """남의 목표·마감을 누르면 그 곁에 뜨는 작은 단추.
 
         **한 번에 안 보낸다.** 카드를 누르자마자 신호가 나가던 시절에
         간식을 주려고 고르기만 해도 콕이 먼저 나가 이펙트가 겹쳤다
         (퀸시 제보). 그래서 '눌러서 띄우고 → 그것을 눌러야 나간다'.
         """
         lab, bg9, ink9, _kind = self.GOAL_ACT["done" if done else "todo"]
-        f = (UI_FONT, max(6, int(round(8 * k))), "bold")
-        w = self._room_tw(cv, lab, f) + 18 * k
-        h = 20 * k
-        x0 = kx0 + 8 * k
-        y0 = ny + 20 * k              # 말풍선 바로 아래 왼쪽 (노래는 오른쪽)
-        self._rr(cv, x0, y0, x0 + w, y0 + h, h / 2, fill=bg9,
-                 outline="#ffffff", width=2, tags=("dyn", "ui"))
+        f = self._room_px(12.5, k, 2)
+        w = self._room_tw(cv, lab, f) + 22 * k
+        h = 25 * k
+        W = cv.winfo_width() or 9999
+        x0 = max(4 * k, min(kx0 + 8 * k, W - w - 6 * k))
+        y0 = ny + 20 * k
+        self._rr_soft(cv, x0, y0, x0 + w, y0 + h, 9 * k, fill=bg9,
+                      outline="#ffffff", width=2, tags=("dyn", "ui"))
         cv.create_text(x0 + w / 2, y0 + h / 2, text=lab, font=f,
                        fill=ink9, tags=("dyn", "ui"))
         self._goal_act = ((x0 - 4 * k, y0 - 4 * k, x0 + w + 4 * k,
@@ -59573,187 +59467,19 @@ class Mascot:
         self._chip_icons[ck] = got
         return got or None
 
-    def _room_hard_tag(self, cv, px0, py0, k, kx0):
-        """홈 카드 이름 알약 왼쪽의 '빡집중' 배지 — 불꽃 + 글자.
+    def _room_sent_chip(self, cv, slot, x0, cy, k, P):
+        """내가 오늘 그 사람에게 보낸 수 — 무대 왼쪽 아래에.
 
-        불꽃은 도형으로 그린다 (이모지는 BMP 밖이라 맥 Tk 가 죽는다)."""
-        f9 = (UI_FONT, max(5, int(round(7 * k))), "bold")
-        txt = "빡집중"
-        tw0 = self._room_tw(cv, txt, f9)
-        h9 = 16 * k
-        fw = 11 * k                         # 불꽃 폭
-        x1 = px0 - 6 * k
-        room = x1 - (kx0 + 4 * k)
-        # **글자가 뜻을 나른다** — 좁으면 불꽃을 먼저 버리고 글자를 살린다
-        # (제보: 이름이 긴 사람은 불꽃만 남아 무슨 배지인지 안 읽혔다).
-        # 글자조차 안 들어가면 그때 불꽃만.
-        icon9 = True
-        if tw0 + fw + 14 * k > room:
-            if tw0 + 12 * k <= room:
-                icon9 = False
-            else:
-                txt = ""
-                tw0 = 0
-        iw9 = fw if icon9 else 0
-        w9 = tw0 + iw9 + (12 * k if txt else 8 * k) - (0 if icon9 else 2 * k)
-        x0 = x1 - w9
-        if x0 < kx0 + 2 * k:
-            return
-        cy = py0 + h9 / 2 + 4 * k
-        self._rr(cv, x0, cy - h9 / 2, x1, cy + h9 / 2, h9 / 2,
-                 fill="#fff0e2", outline="#e8a34c", width=max(1, int(k)))
-        if icon9:
-            fx = x0 + 5 * k + fw / 2
-            self._flame_icon(cv, fx, cy, h9 * 0.82, tags="dyn")
-        if txt:
-            cv.create_text(x0 + (8 * k + fw if icon9 else 6 * k), cy,
-                           anchor="w", text=txt, font=f9, fill="#a35c1f",
-                           tags="dyn")
-
-    def _room_team_tag(self, cv, px0, py0, k, kx0, slot=""):
-        """홈 카드의 '같작업' 배지 — 같이 뽀모도로 하는 중 (요청).
-
-        누르면 그 방에 낄 수 있다. 누르는 자리는 카드 전체(_room_hit)보다
-        **먼저** 봐야 한다 (지뢰 87).
-        """
-        f9 = (UI_FONT, max(5, int(round(7 * k))), "bold")
-        txt = "같작업"
-        tw0 = self._room_tw(cv, txt, f9)
-        h9 = 16 * k
-        fw = 12 * k                         # 사람 아이콘 폭
-        x1 = px0 - 6 * k
-        room = x1 - (kx0 + 4 * k)
-        # 글자가 뜻을 나른다 — 좁으면 아이콘을 먼저 버린다 (빡집중과 같은 규칙)
-        icon9 = True
-        if tw0 + fw + 14 * k > room:
-            if tw0 + 12 * k <= room:
-                icon9 = False
-            else:
-                txt = ""
-                tw0 = 0
-        iw9 = fw if icon9 else 0
-        w9 = tw0 + iw9 + (12 * k if txt else 8 * k) - (0 if icon9 else 2 * k)
-        x0 = x1 - w9
-        if x0 < kx0 + 2 * k:
-            return
-        cy = py0 + h9 / 2 + 4 * k
-        self._rr(cv, x0, cy - h9 / 2, x1, cy + h9 / 2, h9 / 2,
-                 fill="#e9f0ff", outline="#6f8fd6", width=max(1, int(k)))
-        if icon9:
-            self._safe("team_tag_icon", self._invite_icon, cv,
-                       x0 + 5 * k + fw / 2, cy, h9 * 0.40, False, "dyn")
-        if txt:
-            cv.create_text(x0 + (8 * k + fw if icon9 else 6 * k), cy,
-                           anchor="w", text=txt, font=f9, fill="#41599b",
-                           tags="dyn")
-        if slot and slot != self.char:
-            self._room_team_hit.append(
-                (x0 - 4 * k, cy - h9 / 2 - 4 * k, x1 + 4 * k,
-                 cy + h9 / 2 + 4 * k, slot))
-            if self._feat_new("team_join"):             # 새로움 점
-                self._feat_dot(cv, x1 - 1 * k, cy - h9 / 2 + 1 * k, 3.5 * k)
-            if self._feat_spot_on("home_team"):         # '보여 줘' 테두리
-                self._feat_ring(cv, x0, cy - h9 / 2, x1, cy + h9 / 2, h9 / 2)
-
-    def _room_chip_tag(self, cv, p, px0, py0, k, col, kx0, slot=""):
-        """홈 카드의 상태 칩 — 이름 알약 왼쪽에 그림 + 짧은 낱말.
-
-        신호에 'cp' 가 없으면(=온라인) 아무것도 안 그린다. 모르는 값도
-        마찬가지다 — 옛 판이 새 상태를 보내와도 조용히 넘어간다.
-        낱말이 짧아 잘릴 일이 거의 없다 (정 좁으면 그림만 남긴다).
-        """
-        # 같이 뽀모도로 중이면 그것이 가장 앞이다 (요청 — '같작업').
-        # 누르면 중간에 낄 수 있다 (_room_team_hit).
-        tmb9 = (p or {}).get("tm")
-        if (isinstance(tmb9, dict) and tmb9.get("i")
-                and self._team_seat_alive(tmb9, slot)):
-            # 방장 자리가 안 보이는 방(유령)은 배지를 안 단다 (요청)
-            self._room_team_tag(cv, px0, py0, k, kx0, slot)
-            return
-        # 하드모드 집중 중이면 상태 칩보다 '빡집중'이 먼저다 (요청)
-        if (p or {}).get("hm"):
-            self._room_hard_tag(cv, px0, py0, k, kx0)
-            return
-        key = str((p or {}).get("cp") or "")
-        if not key or key == "online" or key not in self.CHIP_KEYS:
-            return
-        row = self._chip_row(key)
-        short = row[4] if len(row) > 4 and row[4] else row[1]
-        # 글꼴은 **칸 배율(k)** 을 따른다 — self._uf 는 ui_k 만 봐서 전체
-        # 보기(칸이 작아진다)에서 글자만 그대로 커 칸 밖으로 잘렸다 (제보).
-        # 이름표(_cf9(10))보다 한 단계 작게. 카드 보기(k=1.5)는 예전과
-        # 같은 10pt, 전체 보기(k≈1)에선 7pt 로 줄어든다.
-        f9 = (UI_FONT, max(5, int(round(7 * k))), "bold")
-        pad = 5 * k
-        x1 = px0 - 6 * k                     # 이름 알약 왼쪽에 붙인다
-        room = x1 - (kx0 + 4 * k)
-        h9 = 16 * k
-        # 아이콘도 칸을 따라 작아진다 — 게임기가 옆으로 길어 전체 보기에서
-        # 이름을 밀어냈다. 폭 상한(_chip_icon 안, h*1.25)과 함께 작게 잡는다.
-        icon = self._chip_icon(key, h9 * 0.74)
-        iw = (icon.width() + 3 * k) if icon is not None else 0
-        head = "" if icon is not None else (row[2] + " ")
-        txt = head + short
-        # **글자가 뜻을 나른다 — 좁으면 아이콘을 먼저 버리고 글자를 살린다**
-        # (요청: 전체 보기·심플에서 글자가 온전히 보이게). 예전에는 글자를
-        # 한 자씩 잘라 아이콘만 남아 '게' 나 아무것도 안 뜨던 것이 제보다.
-        # 차례: ①아이콘+글자 ②글자만(아이콘 버림) ③여백까지 줄인 글자만
-        #      ④정말 좁으면 아이콘만.
-        tw0 = self._room_tw(cv, txt, f9)
-        if tw0 + pad * 2 + iw <= room:
-            pass                                 # 둘 다 들어간다
-        elif tw0 + pad * 2 <= room:
-            icon, iw = None, 0                   # 아이콘을 버려 글자를 살린다
-        elif tw0 + 4 * k <= room:
-            icon, iw, pad = None, 0, 2 * k       # 여백까지 줄인다
-        elif iw + pad * 2 <= room:
-            txt = ""                             # 글자가 도저히 안 들어간다
-        else:
-            # 아이콘도 글자도 통째로는 안 들어간다 — 글자를 한 자씩 줄인다
-            icon, iw = None, 0
-            while txt and (self._room_tw(cv, txt, f9) + pad * 2) > room:
-                txt = txt[:-1].rstrip()
-        if not txt and (icon is None or iw + pad * 2 > room):
-            return                           # 그림도 못 넣을 만큼 좁다
-        tw9 = self._room_tw(cv, txt, f9) if txt else 0
-        x0 = x1 - (tw9 + pad * 2 + iw)
-        cy = py0 + 12 * k
-        self._rr(cv, x0, cy - h9 / 2, x1, cy + h9 / 2, h9 / 2,
-                 fill="#ffffff", outline=col, width=1)
-        tx = x0 + pad
-        if icon is not None:
-            # 그림은 알약의 **세로 한가운데**에 (요청) — anchor="w" 가
-            # 세로 가운데를 잡아 준다.
-            cv.create_image(tx, cy, image=icon, anchor="w", tags="dyn")
-            tx += iw
-        if txt:
-            cv.create_text(tx, cy, text=txt, font=f9, anchor="w",
-                           fill=self._shade(col, 0.25), tags="dyn")
-
-    def _room_sent_chip(self, cv, slot, x0, py0, kx1, k, col):
-        """내가 오늘 그 사람에게 보낸 수 — 이름표 바로 오른쪽에.
-
-        칸 위쪽은 '오늘 한 줄' 말풍선 자리라 거기 두면 긴 한 줄이 잘린다.
         서버가 받아 준 것만 세므로, 눌렀는데 안 늘면 안 간 것이다.
         """
         n = self._sent_count(slot)
         if not n:
             return
-        f = self._uf(8, True)
-        # 수가 커지면 알약이 넓어지는데, 예전에는 왼쪽으로 밀어 넣어서
-        # 이름표를 덮었다 ('→ 99' 제보). 자리가 모자라면 짧은 글로 물러나고,
-        # 그래도 안 들어가면 이름을 가리느니 안 그린다.
-        x0 = x0 + 4 * k
-        for txt in ("\u2192 %d" % min(n, 99), "9+" if n > 9 else "%d" % n):
-            w = self._room_tw(cv, txt, f) + 14 * k
-            if x0 + w <= kx1 - 6 * k:
-                break
-        else:
-            return
-        self._rr(cv, x0, py0 + 3 * k, x0 + w, py0 + 21 * k, 9 * k,
-                 fill="#ffffff", outline=self._tint(col, 0.35), width=1)
-        cv.create_text(x0 + w / 2, py0 + 12 * k, text=txt, font=f,
-                       fill=self._shade(col, 0.2), tags="dyn")
+        f = self._room_px(11.5, k, 2)
+        txt = "보냄 %d" % min(n, 99)
+        w = self._room_tw(cv, txt, f) + 14 * k
+        self._rr_soft(cv, x0, cy - 10 * k, x0 + w, cy + 10 * k, 8 * k, fill=P["card"])
+        cv.create_text(x0 + w / 2, cy, text=txt, font=f, fill=P["sub"], tags="dyn")
 
     # 신호 이름(blanket)은 그대로 둔다 — 친구마다 업데이트 시점이 달라서
     # 이름을 바꾸면 옛 판이 보낸 것을 못 알아본다. 보이는 글자만 바꾼다.
@@ -59924,7 +59650,7 @@ class Mascot:
             # 화면과 같은 모습이 된다. 빈자리는 흰색(칸 색)으로 받친다.
             # 480px — 어떤 배율에서도 카드보다 넓어 내 화면 화질과 같다
             # (서버 상한 64000 기준. 올리기 전엔 큰 신호가 조용히 버려진다).
-            th = max(60, int(480 * self.ROOM_CH / self.ROOM_CW))
+            th = max(60, int(480 * self.ROOM_THUMB[1] / self.ROOM_THUMB[0]))
             im = self._deco_fit(im, 480, th, 0, zoom, ox, oy, al)
             base = Image.new("RGB", im.size, (255, 255, 255))
             base.paste(im, (0, 0), im)
@@ -60899,7 +60625,7 @@ class Mascot:
             return tk.Button(parent, text=text, font=self._uf(9),
                              relief="flat",
                              bg=cd["fill"] if main else "#efe9f1",
-                             fg="#ffffff" if main else cd["text"],
+                             fg=cd["on"] if main else cd["text"],
                              activebackground=cd["fill"] if main
                              else "#efe9f1",
                              padx=u(pad), command=cmd)
@@ -61059,7 +60785,7 @@ class Mascot:
             for m3, b3 in seg_btns.items():
                 on = m3 == m2
                 b3.config(bg=cd["fill"] if on else "#efe9f1",
-                          fg="#ffffff" if on else cd["text"],
+                          fg=cd["on"] if on else cd["text"],
                           activebackground=cd["fill"] if on else "#efe9f1")
             build_body()
             refresh_bg()
@@ -61147,8 +60873,7 @@ class Mascot:
         S = 3
         fpx = 56 * S
         try:
-            font = ImageFont.truetype(
-                os.path.join(self.dir, "fonts", "Pretendard-Bold.otf"), fpx)
+            font = ImageFont.truetype(self._font_file(True, text), fpx)
         except Exception:
             font = ImageFont.load_default()
         d0 = ImageDraw.Draw(Image.new("RGBA", (4, 4)))
@@ -61414,7 +61139,7 @@ class Mascot:
             return tk.Button(parent2, text=text, font=self._uf(9),
                              relief="flat",
                              bg=cd["fill"] if main else "#efe9f1",
-                             fg="#ffffff" if main else cd["text"],
+                             fg=cd["on"] if main else cd["text"],
                              activebackground=cd["fill"] if main
                              else "#efe9f1",
                              padx=u(10), command=cmd)
@@ -61853,9 +61578,7 @@ class Mascot:
                   outline="#ffffff", width=max(2, px // 24))
         ch = (str(self.ROOM_NAME.get(slot) or "?")[:1]) or "?"
         try:
-            fnt = ImageFont.truetype(
-                os.path.join(self.dir, "fonts", "Pretendard-Bold.otf"),
-                int(px * 0.44))
+            fnt = ImageFont.truetype(self._font_file(True, ch), int(px * 0.44))
             tw2 = d.textlength(ch, font=fnt)
             d.text(((side - tw2) / 2, side * 0.30), ch, font=fnt,
                    fill="#ffffff")
@@ -62124,6 +61847,9 @@ class Mascot:
             # 잘린 끝에 꾸밈 글자만 덩그러니 남으면 오타처럼 보인다
             # ('젖소교사 ·' — ' ·나' 가 반만 잘린 것). 그것까지 떼어 낸다.
             t = t.rstrip(" ·‧・")
+            while t and self._room_tw(cv, t + "…", font) > avail:
+                t = t[:-1]
+            t = t.rstrip(" ·‧・") + "…"
         return t
 
     RANK_PAD = 5             # _rank_pills 가 글자 위아래로 두는 여백(k)
@@ -62166,7 +61892,8 @@ class Mascot:
         if not tag:
             return self._fit_text(cv, nm, font, avail)
         tw = self._room_tw(cv, tag, font)
-        return self._fit_text(cv, nm, font, max(10.0, avail - tw)) + tag
+        got = self._fit_text(cv, nm, font, max(10.0, avail - tw))
+        return "나" if got.strip("…") == "" else got + tag     # 이름이 통째로 잘리면
 
     HEART_CACHE = 48         # 구워 둔 하트 장수 (크기·색 몇 가지뿐)
 
@@ -62768,7 +62495,7 @@ class Mascot:
             self._uf 는 ui_k 만 보므로 그대로 쓰면 글자만 작게 남는다.
             """
             n = max(7, int(round(size * k)))
-            return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+            return ui_font(n, bold)
 
         win = tk.Toplevel(self.room_win or self.root)
         self._wg_winref = win
@@ -63039,12 +62766,13 @@ class Mascot:
             for i3, (nit, sit, pit, mit) in enumerate(rank_its):
                 if i3 < len(rows):
                     b3, nm3, me3, ms3 = rows[i3]
-                    cv.itemconfigure(sit, text="%d점" % b3)
+                    # 다섯 자리부터는 '점' 을 뗀다 — 이름과 연필 자리를 남긴다
+                    cv.itemconfigure(sit, text=("%d점" if b3 < 10000 else "%d") % b3)
                     sb9 = cv.bbox(sit)
                     # 이름이 점수를 밀지 않게 남는 폭으로 자른다. 내 줄은
                     # 펜 아이콘 자리도 비워 둔다.
                     lim9 = ((sb9[0] if sb9 else sx + sw) - (sx + 38 * k)
-                            - (24 * k if me3 else 10 * k))
+                            - (34 * k if me3 else 10 * k))
                     cv.itemconfigure(nit, text=self._rank_name(
                         cv, nm3, me3, uf(8, True), max(18 * k, lim9)))
                     pv3 = None          # 보이는 펜 (알약이 감싼다)
@@ -63968,7 +63696,7 @@ class Mascot:
 
         def uf(size, bold=False):
             n = max(7, int(round(size * k)))
-            return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+            return ui_font(n, bold)
 
         line = self._tint(cd["fill"], 0.55)
         ink = self._shade(cd["text"], 0.12)
@@ -64048,7 +63776,7 @@ class Mascot:
 
         def uf(size, bold=False):
             n = max(7, int(round(size * k)))
-            return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+            return ui_font(n, bold)
 
         win = tk.Toplevel(self.room_win or self.root)
         self._ct_winref = win
@@ -64331,10 +64059,10 @@ class Mascot:
             for i3, (nit3, sit3, mit3, pit3, mbg3, mbox)                     in enumerate(ct_rank_its):
                 if i3 < len(rows2):
                     b3, nm3, me3, ms3 = rows2[i3]
-                    cv.itemconfigure(sit3, text="%d점" % b3)
+                    cv.itemconfigure(sit3, text=("%d점" if b3 < 10000 else "%d") % b3)
                     sb9 = cv.bbox(sit3)
                     lim9 = ((sb9[0] if sb9 else rsx + rsw) - (rsx + 38 * k)
-                            - (24 * k if me3 else 10 * k))
+                            - (34 * k if me3 else 10 * k))
                     cv.itemconfigure(nit3, text=self._rank_name(
                         cv, nm3, me3, uf(8, True), max(18 * k, lim9)))
                     pv3 = None          # 보이는 펜 (알약이 감싼다)
@@ -65366,8 +65094,7 @@ class Mascot:
         fpx = int(B * (0.44 if len(txt) <= 2 else
                        (0.345 if len(txt) == 3 else 0.275)))
         try:
-            font = ImageFont.truetype(
-                os.path.join(self.dir, "fonts", "Pretendard-Bold.otf"), fpx)
+            font = ImageFont.truetype(self._font_file(True), fpx)
         except Exception:
             font = ImageFont.load_default()
         d9 = ImageDraw.Draw(im)
@@ -65505,7 +65232,7 @@ class Mascot:
 
         def uf(size, bold=False):
             n = max(7, int(round(size * k)))
-            return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+            return ui_font(n, bold)
 
         win = tk.Toplevel(self.room_win or self.root)
         self._g2_winref = win
@@ -65735,7 +65462,7 @@ class Mascot:
                     in enumerate(g2_rank_its):
                 if i3 < len(rows2):
                     b3, nm3, me3, ms3 = rows2[i3]
-                    cv.itemconfigure(sit3, text="%d점" % b3)
+                    cv.itemconfigure(sit3, text=("%d점" if b3 < 10000 else "%d") % b3)
                     sb9 = cv.bbox(sit3)
                     sw9 = (sb9[2] - sb9[0]) if sb9 else 0
                     # **이름과 점수를 한 덩이로 가운데에** 둔다 (요청).
@@ -66223,7 +65950,7 @@ class Mascot:
 
         def uf(size, bold=False):
             n = max(7, int(round(size * k)))
-            return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+            return ui_font(n, bold)
 
         ink = self._shade(cd["text"], 0.12)
         sub2 = self._shade(cd["fill"], 0.22)
@@ -66271,163 +65998,171 @@ class Mascot:
         win.bind("<Escape>", lambda _e: win.destroy())
         win.protocol("WM_DELETE_WINDOW", win.destroy)
 
-    def _room_bar(self, cv, W, H, P, k, people):
-        """아래 단추 줄 — 고른 상대에게만 간다.
+    def _room_bar(self, cv, W, H, P, k, people, L):
+        """아래 띠 — 왼쪽에 받을 사람, 그 옆 반응 여섯, 오른쪽 게임·메뉴.
 
-        누구에게 보낼지는 두 가지로 고른다. 캐릭터를 누르면 그 사람,
-        '모두에게' 알약을 누르면 방 전체. 바닥에 붙지 않게 여백을 둔다.
+        누구에게 보낼지는 두 가지로 고른다. 칸이나 얼굴을 누르면 그 사람,
+        왼쪽 이름 자리를 누르면 모두에게.
         """
+        F = self._room_px
+        ui, fg = ("dyn", "ui"), ("dyn", "ui", "dockfg")
+        x0, x1, y0, y1 = L["pad"], W - L["pad"], L["dy0"], L["dy1"]
+        cy = (y0 + y1) / 2
+        self._card_shadow(cv, x0, y0, x1, y1, 16 * k, tags=ui)
+        self._rr_soft(cv, x0, y0, x1, y1, 16 * k, fill=P["card"], tags=ui)
         pick = self._room_pick
         who = next((q for q in people if q.get("slot") == pick), None)
-        bw, gap, bot = 46 * k, 14 * k, 34 * k
-        by = H - bot - bw
+        fb, fs = F(15, k, 2), F(11.5, k, True)
+        av, ax = 42 * k, x0 + 14 * k
+        whw = min(196 * k, (x1 - x0) * 0.27)
         if who is not None:
-            cap = "%s에게" % str(who.get("n") or "")
+            cap, sub = "%s에게" % str(who.get("n") or ""), "여기를 누르면 모두에게"
+            if pick == self.char:
+                cap = "나에게"
         elif pick == "*":
-            cap = "방에 있는 모두에게"
+            cap, sub = "모두에게", "친구를 누르면 한 명에게"
         else:
-            cap = "보낼 사람을 골라 주세요"
-        capf = self._uf(10, True)
-        tw_ = self._room_tw(cv, cap, capf)
-        self._rr(cv, W // 2 - tw_ / 2 - 14 * k, by - 44 * k,
-                 W // 2 + tw_ / 2 + 14 * k, by - 16 * k, 14 * k,
-                 fill="#ffffff", outline=P["line"], width=1)
-        cv.create_text(W // 2, by - 30 * k, anchor="center", text=cap,
-                       font=capf, fill=P["ink"], tags="dyn")
-        ts = self._room_toast
-        if ts and time.time() - ts[1] < self.ROOM_TOAST:
-            tw = self._room_tw(cv, ts[0], self._uf(9, True))
-            ty = by - 56 * k
-            self._rr(cv, W / 2 - tw / 2 - 14 * k, ty - 13 * k,
-                     W / 2 + tw / 2 + 14 * k, ty + 13 * k, 13 * k,
-                     fill="#ffffff", outline=P["lamp"], width=2)
-            cv.create_text(W / 2, ty, text=ts[0], font=self._uf(9, True),
-                           fill=P["ink"], tags="dyn")
-        row = len(self.ROOM_BTN) * bw + (len(self.ROOM_BTN) - 1) * gap
-        pw = 66 * k
-        px = W / 2 - row / 2 - pw - 18 * k
-        all_on = (pick == "*")
-        self._rr(cv, px, by + bw / 2 - 14 * k, px + pw, by + bw / 2 + 14 * k,
-                 14 * k, fill=P["lamp"] if all_on else P["card"],
-                 outline=P["sub"] if all_on else P["line"],
-                 width=2 if all_on else 1)
-        cv.create_text(px + pw / 2, by + bw / 2, text="모두에게",
-                       font=self._uf(8, True), fill=P["ink"], tags="dyn")
-        self._room_btn_hit = [(px, by + bw / 2 - 14 * k, px + pw,
-                               by + bw / 2 + 14 * k, "@all")]
+            cap, sub = "누구에게 보낼까요?", "친구를 누르거나 여기를 눌러요"
+        tx = ax
+        if who is not None or pick == "*":
+            self._rr_soft(cv, ax, cy - av / 2, ax + av, cy + av / 2, 13 * k,
+                          fill=P["soft"], tags=ui)
+            ph = self._room_face(pick, av) if who is not None else None
+            if ph is not None:
+                cv.create_image(int(ax), int(cy - av / 2), image=ph, anchor="nw", tags=ui)
+            else:
+                self._bd_ic(cv, "l_wave", ax + av / 2, cy, 22 * k, P["deep"], tags=ui)
+            tx = ax + av + 10 * k
+        room = x0 + whw + 8 * k - tx
+        while len(cap) > 2 and self._room_tw(cv, cap, fb) > room:
+            cap = cap[:-1]
+        cv.create_text(tx, cy - 9 * k, anchor="w", text=cap, font=fb, fill=P["ink"],
+                       tags=ui)
+        if self._room_tw(cv, sub, fs) <= room:
+            cv.create_text(tx, cy + 11 * k, anchor="w", text=sub, font=fs,
+                           fill=P["sub"], tags=ui)
+        self._room_btn_hit = [(x0 + 4 * k, y0 + 4 * k, x0 + whw, y1 - 4 * k, "@all")]
+        # 반응 여섯 + 게임·메뉴
+        bx0 = x0 + whw + 12 * k
+        n = len(self.ROOM_BTN)
+        tail = 2
+        bw = (x1 - 10 * k - bx0 - 14 * k) / float(n + tail)
         live = who is not None or pick == "*"
-        x = W / 2 - row / 2
         cust = str(self.us.get("room_btn_color") or "")
-        for label, kind, col in self.ROOM_BTN:
-            if cust:                 # 단추 색 직접 고르기 (준사 — 무채색파)
-                col = cust
+        fl = F(12, k, True)
+        faint = P["faint"]
+
+        def cell(x, icon, label, ink, bg=None):
+            if bg:
+                self._rr_soft(cv, x + 2 * k, y0 + 8 * k, x + bw - 2 * k, y1 - 8 * k,
+                              12 * k, fill=bg, tags=ui)
+            self._bd_ic(cv, icon, x + bw / 2, cy - 9 * k, 23 * k, ink, tags=fg)
+            cv.create_text(x + bw / 2, cy + 14 * k, text=label, font=fl, fill=ink,
+                           tags=fg)
+            return (x + 1 * k, y0 + 6 * k, x + bw - 1 * k, y1 - 6 * k)
+
+        x = bx0
+        for label, kind, _col in self.ROOM_BTN:
             on = live
             if kind == "praise":
-                # 칭찬은 목표(게이지 100%)를 채운 사람에게만 켜진다
-                on = (who is not None
-                      and float(who.get("p") or 0) >= 1.0)
+                # 칭찬은 목표(막대 100%)를 채운 사람에게만 켜진다
+                on = (who is not None and float(who.get("p") or 0) >= 1.0)
             elif kind == "snack" and pick == self.char:
                 # 나에게 간식 = 내 컵케이크 (10분에 한 번). 쿨다운 중에는
                 # 단추를 눌러도 토스트로 남은 시간을 알려 준다.
                 on = True
-            fill = col if on else self._tint(col, 0.62)
-            self._safe("soft_btn", self._soft_dot, cv, x + bw / 2, by + bw / 2,
-                       bw / 2, fill, outline="#ffffff", width=3.5, shadow=True)
-            cv.create_text(x + bw / 2, by + bw / 2, text=label,
-                           font=self._uf(9, True),
-                           fill=P["ink"] if on else P["sub"], tags="dyn")
+            box = cell(x, self.ROOM_ICON.get(kind, "l_heart"), label,
+                       P["ink"] if on else faint, cust if (cust and on) else None)
             if on:
-                self._room_btn_hit.append((x, by, x + bw, by + bw, kind))
-            x += bw + gap
-        # 보기 방식 단추 — 왼쪽 끝. 누를 때마다 카드→심플→전체→카드.
-        # 글자는 '누르면 무엇이 되는가'(다음 방식)를 보여 준다.
-        ax0 = 20 * k
-        vw2 = self._room_view()
-        nxt2 = self.ROOM_VIEWS[(vw2 + 1) % len(self.ROOM_VIEWS)]
-        self._safe("soft_btn", self._soft_dot, cv, ax0 + bw / 2, by + bw / 2,
-                   bw / 2, self._tint(self._room_tone(self.char), 0.55)
-                   if vw2 else "#f6f0f8",
-                   outline="#ffffff", width=3.5, shadow=True)
-        cv.create_text(ax0 + bw / 2, by + bw / 2,
-                       text=nxt2.replace(" ", "\n"),
-                       font=self._uf(7, True), justify="center",
-                       fill=P["ink" if vw2 else "sub"], tags="dyn")
-        self._room_all_btn = (ax0, by, ax0 + bw, by + bw)
-        # '메뉴' 단추 — 누르면 위로 미니게임·꾸미기가 펼쳐진다 (요청).
-        # 게임이 늘고 있어 단추를 하나로 모았다.
+                self._room_btn_hit.append(box + (kind,))
+            x += bw
+        cv.create_line(x + 7 * k, y0 + 18 * k, x + 7 * k, y1 - 18 * k, fill=P["line"],
+                       width=max(1, int(1.5 * k)), tags=ui)
+        x += 14 * k
         self._room_game_btn = None
         self._room_deco_btn = None
         self._room_menu_items = []
         self._room_game_items = []
-        # 오른쪽 끝 — '카드 보기(보기 방식)' 단추의 딱 반대 자리 (요청)
-        gx0 = W - 20 * k - bw
-        open9 = bool(self._room_menu_open)
-        self._safe("soft_btn", self._soft_dot, cv, gx0 + bw / 2,
-                   by + bw / 2, bw / 2,
-                   self._tint(self._room_tone(self.char), 0.55)
-                   if open9 else "#eaf6df",
-                   outline="#ffffff", width=3.5, shadow=True,
-                   tags=("dyn", "ui"))
-        cv.create_text(gx0 + bw / 2, by + bw / 2, text="메뉴",
-                       font=self._uf(8, True),
-                       fill=P["ink"] if open9 else "#5f8352",
-                       tags=("dyn", "ui"))
-        self._room_menu_btn = (gx0, by, gx0 + bw, by + bw)
-        if open9:
-            games9 = self._room_game_list()
-            mute9 = bool(self.us.get("room_mute"))
-            rows9 = []
-            if games9:
-                rows9.append(("미니\n게임", "games", "#eaf6df", "#5f8352"))
-            rows9.append(("꾸미기", "deco", cust or "#f6f0f8", P["sub"]))
-            # 월말정산 — 공개일(달이 넘어가는 순간)부터 전원, 그 전엔
-            # config 게이트(내 도로롱)만. 미리 보여 주지 않는다 (요청).
+        opened, gopen = bool(self._room_menu_open), bool(self._room_games_open)
+        games = self._room_game_list()
+        if games:
+            self._room_game_btn = cell(x, "l_game", "게임", P["ink"],
+                                       P["soft"] if opened and gopen else None)
+        x += bw
+        self._room_menu_btn = cell(x, "l_menu", "메뉴", P["ink"],
+                                   P["soft"] if opened and not gopen else None)
+        if self._note_unread():              # 안 읽은 쪽지 — 메뉴에 빨간 점
+            self._oval(cv, x + bw / 2 + 11 * k, cy - 21 * k, x + bw / 2 + 19 * k,
+                       cy - 13 * k, fill="#e8556c", outline="", tags=ui)
+        ts = self._room_toast
+        if ts and time.time() - ts[1] < self.ROOM_TOAST:
+            f = F(13.5, k, True)
+            tw = self._room_tw(cv, ts[0], f)
+            ty = y0 - 26 * k
+            self._rr_soft(cv, W / 2 - tw / 2 - 18 * k, ty - 17 * k, W / 2 + tw / 2 + 18 * k,
+                          ty + 17 * k, 12 * k, fill=P["pill"], tags=ui)
+            cv.create_text(W / 2, ty, text=ts[0], font=f, fill=P["ptx"], tags=ui)
+        if opened:
+            self._safe("room_pop", self._room_pop_draw, cv, P, k, x1, y0, games, gopen)
+
+    def _room_pop_draw(self, cv, P, k, x1, y0, games, gopen):
+        """아래 띠의 '게임'·'메뉴'가 위로 펼치는 목록."""
+        ui = ("dyn", "ui")
+        rows = []
+        if gopen:
+            for label, act, bg, ink in games:
+                rows.append((label.replace("\n", ""), act, "l_game", bg, ink))
+        else:
+            mute = bool(self.us.get("room_mute"))
+            rows.append(("홈 꾸미기", "deco", "l_pen", None, None))
+            # 월말정산 — 공개일(달이 넘어가는 순간)부터 전원 (요청)
             if self._monthly_on():
-                rows9.append(("월말\n정산", "monthly", "#fdf0dc", "#a2793c"))
-            # 알림 끄기 — 켜 두면 눈에 띄게 (지금 막고 있다는 뜻이다)
-            rows9.append((("알림\n켜기" if mute9 else "알림\n끄기"), "mute",
-                          "#f3c9cf" if mute9 else "#f7f2ee",
-                          "#8c4351" if mute9 else P["sub"]))
-            # 사용법 — 알림 끄기 아래에 (요청). 화면에서는 맨 아래다.
-            # '?' 한 글자는 무엇인지 안 읽혀서 이름을 적는다 (요청).
+                rows.append(("월말정산", "monthly", "l_cal", None, None))
             if self._notes_on():
-                rows9.append(("쪽지함", "notes", "#fdeef2", "#b3556e"))
-            rows9.append(("설명서", "help", "#eef3fa", "#5b6f8c"))
-            # 위로 펼쳐지므로 **거꾸로** 그린다 — 그래야 화면에서 위에서
-            # 아래로 목록 차례(미니게임 → 꾸미기 → 알림 끄기)가 된다
-            yy9 = by
-            for label9, act9, col9, ink9 in reversed(rows9):
-                yy9 -= bw + 8 * k
-                self._safe("soft_btn", self._soft_dot, cv, gx0 + bw / 2,
-                           yy9 + bw / 2, bw / 2, col9,
-                           outline="#ffffff", width=3.5, shadow=True,
-                           tags=("dyn", "ui"))
-                cv.create_text(gx0 + bw / 2, yy9 + bw / 2, text=label9,
-                               justify="center", font=self._uf(7, True),
-                               fill=ink9, tags=("dyn", "ui"))
-                if act9 == "notes" and self._note_unread():
-                    # 안 읽은 쪽지 — 단추 오른쪽 위 빨간 점
-                    self._oval(cv, gx0 + bw - 11 * k, yy9 + 2 * k,
-                               gx0 + bw - 3 * k, yy9 + 10 * k,
-                               fill="#e8556c", outline="")
-                self._room_menu_items.append(
-                    ((gx0, yy9, gx0 + bw, yy9 + bw), act9))
-                if act9 == "games" and self._room_games_open:
-                    # 게임 종류는 **왼쪽으로** 펼친다 (요청). 세로로 쌓으면
-                    # 게임이 늘 때마다 창 위로 넘친다.
-                    xx9 = gx0
-                    for lab8, act8, col8, ink8 in games9:
-                        xx9 -= bw + 8 * k
-                        self._safe("soft_btn", self._soft_dot, cv,
-                                   xx9 + bw / 2, yy9 + bw / 2, bw / 2, col8,
-                                   outline="#ffffff", width=3.5, shadow=True,
-                                   tags=("dyn", "ui"))
-                        cv.create_text(xx9 + bw / 2, yy9 + bw / 2, text=lab8,
-                                       justify="center",
-                                       font=self._uf(7, True), fill=ink8,
-                                       tags=("dyn", "ui"))
-                        self._room_game_items.append(
-                            ((xx9, yy9, xx9 + bw, yy9 + bw), act8))
+                rows.append(("쪽지함", "notes", "l_mail", None, None))
+            rows.append(("알림 켜기" if mute else "알림 끄기", "mute", "l_vol",
+                         "#f7d6db" if mute else None, "#8c3044" if mute else None))
+            rows.append(("설명서", "help", "l_chat", None, None))
+        f = self._room_px(14, k, True)
+        rh, w = 42 * k, 186 * k
+        h = rh * len(rows) + 14 * k
+        yb = y0 - 10 * k
+        x0, ya = x1 - w, yb - h
+        self._card_shadow(cv, x0, ya, x1, yb, 16 * k, tags=ui)
+        self._rr_soft(cv, x0, ya, x1, yb, 16 * k, fill=P["card"], outline=P["line"],
+                      width=1, tags=ui)
+        y = ya + 7 * k
+        for label, act, icon, bg, ink in rows:
+            t = 30 * k
+            tx0, ty0 = x0 + 12 * k, y + (rh - t) / 2
+            self._rr_soft(cv, tx0, ty0, tx0 + t, ty0 + t, 10 * k, fill=bg or P["soft"],
+                          tags=ui)
+            self._bd_ic(cv, icon, tx0 + t / 2, ty0 + t / 2, 18 * k, ink or P["ink"],
+                        tags=ui)
+            cv.create_text(tx0 + t + 11 * k, y + rh / 2, anchor="w", text=label, font=f,
+                           fill=P["ink"], tags=ui)
+            if act == "notes" and self._note_unread():
+                self._oval(cv, x1 - 24 * k, y + rh / 2 - 4 * k, x1 - 16 * k,
+                           y + rh / 2 + 4 * k, fill="#e8556c", outline="", tags=ui)
+            box = (x0 + 4 * k, y, x1 - 4 * k, y + rh)
+            (self._room_game_items if gopen else self._room_menu_items).append((box, act))
+            y += rh
+
+    def _room_dock_hot(self, box):
+        """아래 띠에서 커서가 올라간 단추 뒤에 옅은 바탕을 깐다 (바뀔 때만)."""
+        if box == getattr(self, "_room_dock_box", None):
+            return
+        self._room_dock_box = box
+        cv, k = self.room_cv, self._room_k()
+        try:
+            cv.delete("dockhot")
+            if box:
+                self._rr_soft(cv, box[0] + 1 * k, box[1] + 2 * k, box[2] - 1 * k,
+                              box[3] - 2 * k, 12 * k, fill=self._room_palette()["soft"],
+                              tags=("dyn", "ui", "dockhot"))
+                cv.tag_lower("dockhot", "dockfg")
+        except Exception:
+            pass
 
     # ── 꼬들 (한국어 워들) ───────────────────────────────────────────
     # 원본(kordle.kr) 규칙 그대로 — 2음절 단어를 **자모 6칸**으로 풀어쓰고
@@ -66916,7 +66651,7 @@ class Mascot:
 
         def uf(size, bold=False):
             n = max(7, int(round(size * k)))
-            return (UI_FONT, n, "bold") if bold else (UI_FONT, n)
+            return ui_font(n, bold)
 
         cell = self.KK_CELL * k
         gap = self.KK_GAP * k
@@ -67736,12 +67471,12 @@ class Mascot:
         ("홈이 뭔가요",
          "같은 방 코드를 쓰는 친구들이 한 화면에 모입니다. 서로의 작업"
          " 시간·레벨·오늘 목표가 보이고, 반응을 주고받을 수 있어요."
-         " 위쪽의 '방 #xxxx' 는 방 번호예요 — 친구와 이 네 글자가 같아야"
+         " 왼쪽 위 '홈' 글자에 커서를 올리면 방 번호가 나와요 — 친구와 같아야"
          " 같은 방입니다."),
         ("반응 보내기 — 아래 단추",
          "아래 줄의 인사·콕·응원·쓰담·간식·칭찬이 반응입니다."
-         " ① 보낼 사람의 칸을 눌러 고르고 ② 단추를 누르면 갑니다."
-         " 아무도 안 고르면 '모두에게'로 나가요."
+         " ① 보낼 사람의 칸이나 얼굴을 눌러 고르고 ② 단추를 누르면 갑니다."
+         " 아래 줄 왼쪽의 '누구에게 보낼까요?'를 누르면 모두에게 보내요."
          " 간식은 하루 중 처음 받는 것이 포춘쿠키로 바뀌고, 먹으면"
          " 오늘의 운세가 나옵니다."),
         ("반응 보내기 — 칸을 바로 누르기",
@@ -67755,27 +67490,26 @@ class Mascot:
         ("노래",
          "칸 위의 노래 말풍선이 그 사람의 '오늘의 노래' 입니다."
          " 왼쪽 눌러 듣고, **오른쪽 눌러 좋아요**를 보냅니다"
-         " (내 노래에는 못 눌러요). 아래 '모두의 플레이리스트' 를 누르면"
+         " (내 노래에는 못 눌러요). 오른쪽 위 음표를 누르면"
          " 방에 올라온 노래가 차례로 재생됩니다."),
         ("내 칸 꾸미기",
-         "메뉴 → 꾸미기에서 칸에 깔 그림과 배경을 고릅니다."
+         "메뉴의 '홈 꾸미기'에서 칸에 깔 그림과 배경을 고릅니다."
          " 그림은 친구들에게도 그대로 보여요. 스티커는 끌어서 옮기고,"
          " 설정에서 잠가 두면 실수로 안 움직입니다."),
         ("미니게임",
-         "메뉴 → 미니게임에 켜 둔 게임이 왼쪽으로 펼쳐집니다."
-         " 한 번 펼치면 누를 때까지 그대로 있어요."
+         "아래 줄 오른쪽의 '게임'을 누르면 켜 둔 게임이 위로 펼쳐집니다."
          " 게임마다 랭킹이 따로 있고, 1·2·3위는 한마디를 남길 수 있습니다"
          " (한마디는 게임마다 따로 저장돼요)."),
         ("보기 방식",
-         "오른쪽 위 단추로 카드 보기 → 심플 모드 → 전체 보기 를 돌아갑니다."
-         " 사람이 많을 때는 전체 보기가 한눈에 들어와요."),
+         "위쪽의 '카드 | 목록'에서 고릅니다. 사람이 많을 때는 목록이"
+         " 한눈에 들어와요. 자리를 비운 친구는 아래 '쉬는 중'에 모입니다."),
         ("알림 끄기",
-         "메뉴 → 알림 끄기를 켜면 남이 보낸 반응이 화면에 안 뜹니다."
-         " 켜 두는 동안에는 단추가 붉게 보여요 — 지금 막고 있다는 뜻입니다."),
-        ("방 코드 바꾸기",
-         "환경설정의 '홈' 에서 방 코드와 닉네임을 정합니다."
-         " 코드가 같은 사람끼리만 모이고, 코드 자체는 서로에게 안 보여요."
-         " 친구와 방 번호(#xxxx)가 다르면 코드가 다른 것입니다."),
+         "메뉴의 '알림 끄기'를 누르면 남이 보낸 반응이 화면에 안 뜹니다."
+         " 꺼 둔 동안에는 그 줄이 붉은 '알림 켜기'로 보여요."),
+        ("닉네임과 방 번호",
+         "닉네임은 환경설정의 '홈 · 친구' 에서 바꿉니다."
+         " 위쪽 '홈' 글자에 커서를 올리면 방 번호(#xxxx)가 보여요."
+         " 친구와 번호가 다르면 서로 다른 방이라 안 보입니다."),
     )
 
     # ── 월말정산 (1차 — 개인 정산, config "monthly" 인 캐릭터만) ────────
@@ -68286,7 +68020,7 @@ class Mascot:
                        - int(cxm + u(30)))
                 # 캐릭터를 타이틀바 아래로 내린다 — 말풍선이 머리 위에
                 # 있어도 X 단추를 안 가린다 (제보 반영)
-                wy9 = win.winfo_rooty() + int(u(6))
+                wy9 = win.winfo_rooty() + int(u(12))
                 if last9[0] == (wx9, wy9):
                     return
                 top.geometry("%dx%d+%d+%d" % (mw, mh, wx9, wy9))
@@ -68338,7 +68072,10 @@ class Mascot:
         cv = tk.Canvas(win, width=W, height=u(700), bg=cd["panel"],
                        highlightthickness=0, bd=0)
         cv.pack()
-        line = self._tint(cd["fill"], 0.72)
+        # 다른 창과 같은 창틀 — 표시줄 없이 오른쪽 위 – × (윈도우)
+        self._chrome_setup(win, cv, band=lambda: u(44), on_close=win.destroy)
+        if getattr(win, "_chrome", None):
+            win._chrome["fixed"] = True
         px = u(20)                    # 종이 좌우 여백
         ip = u(18)                    # 종이 안 여백
         WD = ("월", "화", "수", "목", "금", "토", "일")
@@ -68623,24 +68360,25 @@ class Mascot:
             self._monthly_tabs = []
             tab = getattr(self, "_monthly_tab", 0)
             # 탭 두 개 — 내 정산 / 방 시상식
-            for i9, lab9 in enumerate(("\ub0b4 \uc815\uc0b0",
-                                       "\ubc29 \uc2dc\uc0c1\uc2dd")):
+            tw9 = u(88)
+            self._rr_soft(cv, px, u(12), px + tw9 * 2 + u(4), u(44), u(10),
+                          fill=cd["track"])
+            for i9, lab9 in enumerate(("내 정산", "방 시상식")):
                 on9 = (tab == i9)
-                tx0 = W / 2 - u(78) + i9 * u(80)
-                tx1 = tx0 + u(76)
-                self._rr_soft(cv, tx0, u(8), tx1, u(32), u(12),
-                              fill=cd["fill"] if on9 else "#ffffff",
-                              outline="" if on9 else line,
-                              width=0 if on9 else 1)
-                cv.create_text((tx0 + tx1) / 2, u(20), text=lab9,
-                               font=self._uf(8, on9),
-                               fill="#ffffff" if on9 else cd["sub"])
-                self._monthly_tabs.append(((tx0, u(8), tx1, u(32)), i9))
+                tx0 = px + u(2) + i9 * tw9
+                tx1 = tx0 + tw9
+                if on9:
+                    self._rr_soft(cv, tx0, u(14), tx1, u(42), u(8), fill="#ffffff")
+                cv.create_text((tx0 + tx1) / 2, u(28), text=lab9,
+                               font=self._uf(9, 2 if on9 else 1),
+                               fill=cd["text"] if on9 else cd["sub"])
+                self._monthly_tabs.append(((tx0, u(12), tx1, u(44)), i9))
+            self._chrome_draw(win, cv, W - u(24), u(28), dir=-1, r=u(8))
             if tab == 1:
-                draw_awards(u(44))
+                draw_awards(u(56))
                 return
             # 달 네비는 타이틀 양옆으로 옮겼다 (요청) — 상단 줄 없음
-            py0 = u(44)               # 종이 윗변 (탭 바로 아래)
+            py0 = u(56)               # 종이 윗변 (탭 바로 아래)
             yy = py0 + u(26)
             if s9 is None:
                 bg0 = cv.create_rectangle(px, py0, W - px, py0 + u(140),
@@ -68665,9 +68403,8 @@ class Mascot:
             can_prev = self._month_has(off + 1)
             for sign, on9 in ((-1, can_prev), (1, off > 0)):
                 ax7 = (bb7[0] - u(13)) if sign < 0 else (bb7[2] + u(13))
-                cv.create_text(ax7, yy, text="\u2039" if sign < 0
-                               else "\u203a", font=self._uf(14, True),
-                               fill=cd["fill"] if on9 else "#e4dfe8")
+                self._bd_ic(cv, "l_left" if sign < 0 else "l_right", ax7, yy, u(16),
+                            cd["text"] if on9 else "#cfc5d1")
                 if on9:
                     self._monthly_nav.append(
                         ((ax7 - u(13), yy - u(16),
@@ -68817,6 +68554,8 @@ class Mascot:
             cv.configure(height=yy + tooth + u(16))
 
         def on_click(e):
+            if self._chrome_press(win, e):
+                return
             for box9, t9 in getattr(self, "_monthly_tabs", []):
                 if box9[0] <= e.x <= box9[2] and box9[1] <= e.y <= box9[3]:
                     if t9 != getattr(self, "_monthly_tab", 0):
@@ -68834,6 +68573,8 @@ class Mascot:
         draw()
         cv.bind("<Button-1>", lambda e: self._safe("monthly_click",
                                                    on_click, e))
+        cv.bind("<B1-Motion>", lambda e: self._chrome_drag(win, e))
+        cv.bind("<ButtonRelease-1>", lambda _e: self._chrome_release(win))
         win.bind("<Escape>", lambda _e: win.destroy())
 
         # ── 1등 폭죽 — 시상식 탭이 보일 때만 "awfx" 태그를 갱신한다 ──
@@ -68925,17 +68666,16 @@ class Mascot:
         cv.pack(side="left", fill="both", expand=True)
         y = u(26)
         cv.create_text(W / 2, y, text="홈 — 사용법",
-                       font=self._uf(12, True), fill=cd["text"])
+                       font=self._uf(13, 2), fill=cd["text"])
         y += u(26)
         for head, body in self.ROOM_HELP:
             cv.create_text(u(24), y, anchor="nw", text=head,
-                           font=self._uf(9, True),
-                           fill=self._shade(cd["fill"], 0.25))
-            y += u(19)
+                           font=self._uf(10, 2), fill=cd["deep"])
+            y += u(21)
             # 줄바꿈은 Tk 에 맡긴다 (width=) — 손으로 자르면 글꼴마다 어긋난다
             it = cv.create_text(u(24), y, anchor="nw",
                                 text=body.replace("**", ""),
-                                font=self._uf(8), fill=cd["sub"],
+                                font=self._uf(9, True), fill=cd["text"],
                                 width=W - u(50))
             bb = cv.bbox(it)
             y += (bb[3] - bb[1] if bb else u(15)) + u(14)
@@ -69958,22 +69698,6 @@ class Mascot:
         self._room_pastel_cache[key] = out
         return out
 
-    def _room_tag_draw(self, cv, W, mid, P, k):
-        """방 번호표 — 같은 방에 있는지 화면만 견주면 알 수 있게.
-
-        코드 자체는 안 보여 준다 (방 번호는 코드에서 나오지만 역산이 안 된다).
-        """
-        tag = self._room_tag()
-        if not tag:
-            return
-        f = self._uf(8)
-        tw = self._room_tw(cv, tag, f)
-        x1 = W - 220 * k
-        self._rr(cv, x1 - tw - 18 * k, mid - 10 * k, x1, mid + 10 * k, 10 * k,
-                 fill=P["card"], outline=P["line"], width=1)
-        cv.create_text(x1 - tw / 2 - 9 * k, mid, text=tag, font=f,
-                       fill=P["sub"], tags="dyn")
-
     def _safe_str(self, fn, *args):
         """글자를 돌려주는 것이 터지면 빈 글자로 (홈은 떠야 한다)."""
         try:
@@ -70104,21 +69828,6 @@ class Mascot:
         self._room_tone_cache[slot] = col
         return col
 
-    def _room_band(self, slot):
-        """카드 아래 띠 색.
-
-        평소에는 테마색에 밝기 하한을 준 뒤(_room_tone) 옅게 한다. 그런데
-        **회색 테마끼리는 그 하한 때문에 값이 같아진다** — 제리와 준사가
-        똑같은 띠로 나왔다 (실측 228 대 229). config 에 band_light 를 준
-        캐릭터는 하한을 거치지 않고 그 밝기로 바로 만든다 (요청).
-        """
-        try:
-            if self._room_card_of(slot).get("band_light"):
-                return self._room_pastel(slot)
-        except Exception:
-            pass
-        return self._tint(self._room_tone(slot), 0.72)
-
     def _room_photo(self):
         """지금 방에 있는 사람들로 한 장 남긴다 — 작업 종료 때 부른다.
 
@@ -70185,42 +69894,6 @@ class Mascot:
     def _hex(c):
         return tuple(int(str(c)[i:i + 2], 16) for i in (1, 3, 5))
 
-    def _room_fit(self, W, n):
-        """가로 폭 W 에 n 명을 앉히는 칸/줄 수와, 그러려면 필요한 최소 창 크기.
-
-        창을 줄였을 때 사람이 사라지지 않게, 다 들어가는 크기를 최소 크기로
-        걸어 둔다 (Tk 가 그보다 작게 못 줄인다). 화면보다 커지면 안 되므로
-        줄 수에 상한을 두고, 그때는 칸을 늘려 가로로 눕힌다.
-        """
-        k = self._room_k()
-        n = min(n, self.ROOM_PAGE)   # 페이지로 나뉘므로 한 페이지가 기준
-        cw, ch = int(self.ROOM_CW * k), int(self.ROOM_CH * k)
-        # +16 은 타이틀 띠와 첫 줄 사이의 최소 간격 (그리는 쪽과 같은 값)
-        top, bot = int((self.ROOM_TOP + 16) * k), int(self.ROOM_BOT * k)
-        pad = int(20 * k) + int(44 * k) * 2   # 양옆 페이지 화살표 자리 포함
-        sh = self.root.winfo_screenheight()
-        sw = self.root.winfo_screenwidth()
-        maxr = max(1, int((sh * 0.92 - top - bot) // ch))
-        maxc = max(1, int((sw * 0.95 - pad) // cw))
-        # 열은 기본 3(ROOM_COLS)까지만 — 창을 넓혀도 5열로 눕지 않는다.
-        # (사가 맥 화면이 5열 2줄로 퍼져 윈도우와 다르게 보이던 원인.
-        #  세로가 모자란 작은 화면에서만 아래 폴백이 열을 늘린다.)
-        cols = max(1, min(maxc, self.ROOM_COLS, int((W - pad) // cw)))
-        rows = max(1, -(-n // cols))              # 올림 나눗셈
-        if rows > maxr:
-            # 세로가 모자라도 옆으로 눕지 않는다 — 예전엔 열을 늘려서
-            # 사가 맥이 5열 2줄이 됐다. 줄을 줄이고 나머지는 페이지로.
-            rows = maxr
-        H0 = top + rows * ch + bot
-        ratio = self._sky_src_ratio()
-        if ratio:
-            # 그림 하늘이 있으면 띠가 원본 비율로 다 보이도록 창을 그만큼
-            # 세로로 늘려 연다 (그리는 쪽 cap 과 같은 상한 3.4배)
-            base_t = int(self.ROOM_TOP * k)
-            ideal = min(int((cols * cw + pad) * ratio), int(base_t * 3.4))
-            H0 += max(0, ideal - base_t) + int(26 * k)
-        return cols, rows, cols * cw + pad, min(H0, int(sh * 0.94))
-
     def _room_moving(self):
         """홈 창을 지금 끌고 있는가 — 끄는 동안은 무거운 연출을 쉰다.
 
@@ -70256,19 +69929,6 @@ class Mascot:
         if W < 20 or H < 20 or (W, H) == self._room_size:
             return
         self._room_size = (W, H)
-        cols, rows, mw, mh = self._room_fit(W, max(1, len(self._room_seats())))
-        self._room_cols, self._room_rows = cols, rows
-        # 다 안 들어가면 모자란 쪽을 늘려 준다. 최소 크기를 지금 폭으로
-        # 걸면 안 된다 — 한 번 넓어진 창을 다시 좁힐 수 없게 갇힌다.
-        # 좁히면 칸이 줄고 줄이 늘어 세로로 자라고, 그것도 모자라면 폭이 는다.
-        try:
-            win = self.room_win
-            cw2, ch2 = win.winfo_width(), win.winfo_height()
-            nw, nh = max(cw2, mw), max(ch2, mh)
-            if nw > cw2 + 1 or nh > ch2 + 1:
-                win.geometry("%dx%d" % (nw, nh))
-        except Exception:
-            pass
         self._room_key_last = None            # 통째로 다시 그린다
         self._room_body = []
         self._safe("room_draw", self._room_draw)
@@ -70358,24 +70018,23 @@ class Mascot:
         if not hot and self._pl_open:
             hot = any(x0 <= e.x <= x1 and y0 <= e.y <= y1
                       for x0, y0, x1, y1, _a in self._pl_hits)
-        # '미니게임' 에 커서를 올리면 왼쪽으로 펼친다 (요청). 펼친 게임
-        # 위에 있는 동안에도 열어 둬야 누를 수 있다 — 벗어나야 접는다.
-        if self._room_menu_open:
-            # **한 번 펼치면 클릭할 때까지 그대로 둔다** (요청). 게임이
-            # 늘면서 칸이 길어져, 겨냥하다 살짝 벗어나기만 해도 접혀서
-            # 누를 수가 없었다. 접는 것은 클릭이 맡는다.
-            want9 = bool(self._room_games_open)
-            for box9, act9 in list(getattr(self, "_room_menu_items", [])):
-                if act9 == "games" and box9[0] <= e.x <= box9[2] \
-                        and box9[1] <= e.y <= box9[3]:
-                    want9 = True
-                    break
-            if want9 != self._room_games_open:
-                self._room_games_open = want9
-                self._room_key_last = None
-                self._safe("room_draw", self._room_draw)
-        elif self._room_games_open:
-            self._room_games_open = False
+        # 아래 띠의 단추 — 올라간 것 뒤에 옅은 바탕을 깐다
+        dock = None
+        for b9 in ([b[:4] for b in self._room_btn_hit[1:]]
+                   + [self._room_game_btn, self._room_menu_btn]):
+            if b9 and b9[0] <= e.x <= b9[2] and b9[1] <= e.y <= b9[3]:
+                dock = tuple(b9)
+                break
+        self._room_dock_hot(dock)
+        hot = hot or dock is not None
+        if not hot:
+            hot = any(b9 and b9[0] <= e.x <= b9[2] and b9[1] <= e.y <= b9[3]
+                      for b9 in [self._room_all_btn, self._room_cal_btn]
+                      + list(self._room_board_btns.values()))
+        # 그림만 있는 단추·쉬는 얼굴에는 작은 이름표 (목록이 덮고 있을 땐 쉰다)
+        self._safe("room_tip", self._tip_track, self.room_win, e,
+                   [] if (self._room_menu_open or self._pl_open or self._inbox_open)
+                   else self._room_tips)
         if not hot:
             hot = any(x0 <= e.x <= x1 and y0 <= e.y <= y1
                       for x0, y0, x1, y1, _k in self._room_btn_hit)
@@ -70532,22 +70191,22 @@ class Mascot:
                 self._room_key_last = None
                 self._safe("room_draw", self._room_draw)
                 return
-        for box, dxn in list(getattr(self, "_room_page_btn", [])):
-            if box[0] <= e.x <= box[2] and box[1] <= e.y <= box[3]:
-                self._room_page = max(0, min(
-                    self._room_pages - 1, self._room_page + dxn))
-                self._room_key_last = None
-                self._safe("room_draw", self._room_draw)
-                return
+        gb2 = getattr(self, "_room_game_btn", None)
+        if gb2 and gb2[0] <= e.x <= gb2[2] and gb2[1] <= e.y <= gb2[3]:
+            both = self._room_menu_open and self._room_games_open
+            self._room_menu_open = self._room_games_open = not both
+            self._room_key_last = None
+            self._safe("room_draw", self._room_draw)
+            return
         mb2 = getattr(self, "_room_menu_btn", None)
         if mb2 and mb2[0] <= e.x <= mb2[2] and mb2[1] <= e.y <= mb2[3]:
-            self._room_menu_open = not self._room_menu_open
+            self._room_menu_open = (self._room_games_open
+                                    or not self._room_menu_open)
+            self._room_games_open = False
             self._room_key_last = None
             self._safe("room_draw", self._room_draw)
             return
         if self._room_menu_open:
-            # 왼쪽으로 펼친 게임이 먼저다 — '미니게임' 칸과 자리가 안
-            # 겹치지만, 새 자리는 늘 앞쪽에 두는 것이 규칙이다 (지뢰 87).
             for box8, act8 in list(getattr(self, "_room_game_items", [])):
                 if box8[0] <= e.x <= box8[2] and box8[1] <= e.y <= box8[3]:
                     self._room_menu_open = False
@@ -70559,14 +70218,6 @@ class Mascot:
                     return
             for box9, act9 in list(getattr(self, "_room_menu_items", [])):
                 if box9[0] <= e.x <= box9[2] and box9[1] <= e.y <= box9[3]:
-                    if act9 == "games":
-                        # 맥·터치처럼 커서가 안 머무는 데서도 열리게,
-                        # 눌러도 펼쳐진다 (메뉴는 열어 둔다).
-                        self._room_games_open = not self._room_games_open
-                        self._room_key_last = None
-                        self._safe("ui_click", self._ui_click)
-                        self._safe("room_draw", self._room_draw)
-                        return
                     self._room_menu_open = False
                     self._room_games_open = False
                     self._room_key_last = None
@@ -70597,7 +70248,6 @@ class Mascot:
             self._safe("room_draw", self._room_draw)
         ab2 = getattr(self, "_room_all_btn", None)
         if ab2 and ab2[0] <= e.x <= ab2[2] and ab2[1] <= e.y <= ab2[3]:
-            # 한 바퀴 돈다 — 묶어 두면 전체 보기에서 단추가 안 먹는다
             self._room_view_set((self._room_view() + 1)
                                 % len(self.ROOM_VIEWS))
             self._save_settings()
@@ -71154,8 +70804,21 @@ def _arg(name, default):
     return default
 
 
-if __name__ == "__main__":
+def main():
     _char = _arg("--char", "parts")
     if "--preview" not in sys.argv and already_running(os.path.basename(_char)):
         sys.exit(0)                 # 같은 캐릭터가 이미 떠 있으면 조용히 종료
     Mascot(char_dir=_char, preview="--preview" in sys.argv).run()
+
+
+if __name__ == "__main__":
+    # 이 파일이 바로 실행됐다 (부팅 때 등록된 옛 바로가기). 여기까지 오면서
+    # 7만 줄을 통째로 번역했고 그 메모리(약 180MB)는 끌 때까지 안 돌아온다 —
+    # 번역해 둔 것을 쓰는 문으로 넘기고 물러난다. exe 는 이 길로 안 온다.
+    _run = os.path.join(HERE, "run_mascot.py")
+    if ("--preview" not in sys.argv and not getattr(sys, "frozen", False)
+            and os.path.isfile(_run)):
+        import subprocess
+        subprocess.Popen([sys.executable, _run] + sys.argv[1:], cwd=HERE)
+    else:
+        main()

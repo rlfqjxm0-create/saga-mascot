@@ -1,7 +1,7 @@
 {
- "version": 1793480521,
+ "version": 1798110141,
  "files": {
-  "mascot.py": "bde2f70d91a4b91d45b6eb217c2f9d82f58045e3c78449da50d8b57a7a22e120",
+  "mascot.py": "2a90cf68686b67c67d05276aa7fd18ae2f90a7d5ced38a93a7a3c8c2ff915b0d",
   "parts_saga/arm_key.png": "3d768b4113fa86cf9402f8d0f5aacb74ce259824db12f28e97acfc1e0f3798b2",
   "parts_saga/arm_pen.png": "a97bab51402ba488ab7a2efe43a90bd056cc1e82cf23eada02110e8ea7edf842",
   "parts_saga/arm_right.png": "4bf3d4d48844a5f0f76679b02c2daa55e93fc5f474a74d8385657f22ef90989e",
@@ -84,12 +84,12 @@
   "parts_saga/propx3_bit2.png": "9d28bfd716c99e6513f0c927176690742625781c5f6b6a29d9fc4411a7ab6735",
   "parts_saga/propx3_bit3.png": "a1819a39b916e8fe7030706e3d47f66f73c368973c9f5dc9ecbaf4e05e8e8e15",
   "parts_saga/pupils.png": "2473d94d66a3809f656b118f54612613e0e2479314955d338a13ea8687fd42b9",
-  "parts_saga/seat.png": "e3e38f1fdb849931aced5cbf5a6066dd5e9059c50458a9f45a32296f98abaeb6",
-  "parts_saga/seat_idle.png": "d051891ce1cc2986993692fcfb858c5ef1d009c063e1fdca86980b06c841b2ee",
-  "parts_saga/seat_meta.json": "8cd57e4a0b008dd7241512abaa2f51e4e9f2fc6c26460e4d8ebda6d7bda78467",
-  "parts_saga/seat_pen.png": "f793f2ca95cac51d6594d60911579ae041e4f2dc53b216815c5fcdbd9b22ceef",
-  "parts_saga/seat_pen2.png": "5d05b9add6b1b7fcd1afe322148fcb805879acaccb07932496aed78939514b08",
-  "parts_saga/seat_type.png": "605d8126686128ba8833a55d3992ee5fb44b769c8a7f3415f869dda1ecbf9d5e",
+  "parts_saga/seat.png": "1820fa56f8c851970badbdd39d40dc69915536c82852ca14ae70271eef1d6186",
+  "parts_saga/seat_idle.png": "5444dbdca10723a97bceedebd17071b5aa18ad41366a65eefb82183c2e0d64ba",
+  "parts_saga/seat_meta.json": "b2f3d97fa3dd7d5fee5c2f82b792009ba525f23ba2bec7e46a3ac05c46f71663",
+  "parts_saga/seat_pen.png": "6f0b522944301ca485fbce767b877630d50fd654defd9c298b2f589e53e7b391",
+  "parts_saga/seat_pen2.png": "a8dfbd9663495fc66dad68fd4e124574dda65fb572c25c0bd67a3a7fb8aa51aa",
+  "parts_saga/seat_type.png": "1c26e48adbf9a544903c2e750f1001aabc0b0c8e1d9cb3a80384ac52dab0fe48",
   "parts_saga/sky_dawn.png": "588c23959f0f6af3c8a5f75fb7eb14ed64d4e8ed567b04bddcf9c2592726c2c1",
   "parts_saga/sky_day.png": "8c836f9d19bfde652386227be759bd3cea9ead31c54f35c46eb639a74502445e",
   "parts_saga/sky_dusk.png": "357d5a58d58536cd07f06f291be1ea7be6866846a7b83c985a0bcd9af833f321",
@@ -159,12 +159,12 @@
   "parts_saga/skins/shinhana/prop8_back.png": "d36f20ecd8f476eb05c68449cdb1f968dc5101e6fbbecc473ab9181cbe72f178",
   "parts_saga/skins/shinhana/prop9.png": "455a5310de3134a72a012998e3c813b2332059cf716de5bd899cd5a0f90d4dbd",
   "parts_saga/skins/shinhana/pupils.png": "7a8e76901b95cb201c55d83cd6549ac7c15954794c56ede47e3bd5f77f371e93",
-  "parts_saga/skins/shinhana/seat.png": "de90d8616b95f116f6c5ba3e35f06389b2a29eca8f2fae6f4d93cd96e6aeab45",
-  "parts_saga/skins/shinhana/seat_idle.png": "9c9143cdee19840f5c8c721a433753904004c80d2b5afb59fa3f8f0ff6096d09",
-  "parts_saga/skins/shinhana/seat_meta.json": "f3caef620340d8450eaa788a469c09331f78941875fde7fe9fb1a5c44e86d111",
-  "parts_saga/skins/shinhana/seat_pen.png": "93d3e177c064608569f2ba1cc7ade1c6d37438df8185e5076b265acdda9c81fa",
-  "parts_saga/skins/shinhana/seat_pen2.png": "4d6a1d8b20c5db2b852b6a721d496ae44190acdde58c1aafdeb219b89a843050",
-  "parts_saga/skins/shinhana/seat_type.png": "2bff7ad9e1f719ef33e03fd09b0fdb0aa91bd8a315ca411e5b411d46b7be412c",
+  "parts_saga/skins/shinhana/seat.png": "118c9c88b6e3df476af91a2c906fc9df2afb8724639f601de91e345aab9b9e5c",
+  "parts_saga/skins/shinhana/seat_idle.png": "9674789a613c19da5a0524c80ebcf2ffa23bc04be155ca1db20a06e1380113f7",
+  "parts_saga/skins/shinhana/seat_meta.json": "4b9d607c440299c73d260bfad0c49e2da0c4154b7613f1c018c242e2f64c86d3",
+  "parts_saga/skins/shinhana/seat_pen.png": "25c0620631f5e9532b0db4a6a61c0a639b51b8aa0c61705fec3add8b0b05ea3d",
+  "parts_saga/skins/shinhana/seat_pen2.png": "36ece9dced815b040d6c27b1dffc51d1266f3e28af25964c39098a24d1633bf8",
+  "parts_saga/skins/shinhana/seat_type.png": "6e109803b2d1b5f37d4e7ec95d3c64c581d70381043531922325c5a0db169460",
   "parts_saga/skins/shinhana/smile.png": "94525ba1cdd2380eae1be76f46223b56f5a6ff51f877ed4affbb80cdbac9bc7c",
   "parts_saga/snacks/apple.png": "1b07368fb7e1ff3141b29e726727d47b1f369c962ea3635af5239bb7fa9ae01e",
   "parts_saga/snacks/banana.png": "16032c8970de5f4ac8ec73f44321f8c2e568fe3ff132890170cc6e629cdadab0",
@@ -638,6 +638,12 @@
   "parts_saga/stamps/sprout.png": "7fc5debfff894594c7ff5d2905de9ede3182d3f36365d5cfb24ab77f2c815036",
   "parts_saga/words/kkodle.json": "cec16ab9934b2532339e4928c71b3467b03ef57601c6fc7fef8b4174c07d7b63"
  },
- "notes": [],
- "silent": true
+ "notes": [
+  "**디자인이 전체적으로 새로워졌어요!** 타이머 카드·홈·뽀모도로·플레이리스트·쪽지함·월말정산·환경설정이 같은 색과 글꼴로 통일되고, 가장자리와 아이콘도 매끈해졌어요. 색은 캐릭터 색을 그대로 따라가요",
+  "**우클릭 메뉴와 환경설정을 정리했어요** — 자주 쓰는 것은 큰 단추로, 환경설정은 왼쪽 탭으로 나누고 찾기 칸을 넣었어요. '자석 모드'는 '작업 종료' 바로 위의 스위치로 켜고 꺼요",
+  "**'오늘도 수고했어요' 브리핑과 홈** — 브리핑은 하루를 한눈에 보게 다시 짰고, 홈은 지금 작업 중인 친구가 크게, 쉬는 친구는 아래 선반에 모여요. 게임은 홈의 '게임' 단추에 있어요",
+  "**기록이 더 안전해졌어요** — 컴퓨터를 끈 채로 날이 바뀌어도 전날 획·클릭 기록과 브리핑이 남고, 하루 기록을 10년까지 보관해요. '작업 타이머 표시'를 꺼도 시간은 계속 쌓여요",
+  "**얼굴의 흰 선을 없앴어요** — 앞머리와 눈 둘레에 가늘게 보이던 흰 선이 사라졌어요. 홈에 앉아 있는 모습도 새로 그렸어요",
+  "달라진 화면에서 이상하거나 불편한 곳이 보이면 화면을 찍어서 편하게 알려 주세요!"
+ ]
 }
