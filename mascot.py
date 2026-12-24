@@ -34751,12 +34751,20 @@ class Mascot:
         on9 = bool(st["card"])
         lab9, fl9 = "카드에 표시", uf(9, True)
         w9 = self._mw(lab9, fl9) + u(32)
+        # 맥은 메뉴 단추가 탭 왼쪽에 있어 탭이 밀린다 — 자리가 모자라면 눈만 남긴다
+        # (이름은 커서를 올리면 이름표로 뜬다)
+        tabx9 = (u(16) + (u(34) if getattr(self, "_pomo_bar", None) is None else 0)
+                 + self._mw("스톱워치", uf(10, 2)) + u(38) + u(4)
+                 + u(33) * (2 if self._dl_gate() else 1))     # _pomo_tabs_draw 와 같은 셈
+        if W - pad - w9 < tabx9 + u(8):
+            lab9, w9 = "", s9
         bx9 = (W - pad - w9, cyh - s9 / 2, W - pad, cyh + s9 / 2)
         self._rr_soft(cv, *bx9, u(9), fill="#ffffff")
         self._bd_ic(cv, "l_eye" if on9 else "l_eyeoff", bx9[0] + u(14), cyh, u(15),
                     cd["deep"] if on9 else cd["sub"])
-        cv.create_text(bx9[0] + u(25), cyh, anchor="w", text=lab9, font=fl9,
-                       fill=cd["text"] if on9 else cd["sub"])
+        if lab9:
+            cv.create_text(bx9[0] + u(25), cyh, anchor="w", text=lab9, font=fl9,
+                           fill=cd["text"] if on9 else cd["sub"])
         self._pomo_hits.append(bx9 + (("sw", "card"),))
         self._pomo_tips.append(bx9 + ("카드에 표시 " + ("켜짐" if on9 else "꺼짐"),))
         # 뒤에서 도는 뽀모도로 — 눌러서 넘어가는 알약 (요청: 안 끊긴다)
