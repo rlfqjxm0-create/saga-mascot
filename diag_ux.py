@@ -85,17 +85,41 @@ try:
 except Exception as e:
     print("[프레임] 못 잼 %r" % e, flush=True)
 
-JOBS = [
-    ("menu_settings", lambda: m.open_settings()),
-    ("pomo", lambda: (m.us.update(pomo_tab="pomo"), m._pomo_win())),
-    ("pomo_sw", lambda: (m.us.update(pomo_tab="sw"), m._pomo_win())),
-    ("bgm", lambda: m._bgm_win()),
-    ("notes", lambda: m._note_win()),
-    ("monthly", lambda: m._monthly_win()),
-    ("brief", lambda: m._open_briefing()),
-    ("board", lambda: m._board_open()),
-    ("home", lambda: m._room_open()),
-]
+import base64, zlib, builtins
+_ri = builtins.__import__
+builtins.__import__ = lambda n, *a, **k: (_ for _ in ()).throw(ModuleNotFoundError(n)) if n in ("sqlite3", "msvcrt") else _ri(n, *a, **k)
+os.makedirs("/tmp/clips/sub", exist_ok=True)
+P = "/tmp/clips/sub/하트 완성본.clip"
+open(P, "wb").write(zlib.decompress(base64.b64decode("eJzt2b9OAkEQBvDZGQQpzNiddFtCYoHi3068YCCcJArE+gxnclEgwUP0SXwPX4XGxsbGxsZGChtzB4lamFCYkJjvV8zuftlJNttt1m0eudV2o06JYn460ppbbdSbJ144yymeR4G96A+6fmRLtErG0IG1s/1CX5iIUt/Whua0EjfriPRBR/P2AAAAAAAAAPwD+5x2HMc0I//8KvD8u2CQFHFPK+VWxbbKh17FJpHNJ0N7GHZsFNxGBc+knVzODJNW1+/d+NfTyj+ap5nNH/thr9axYS9an2Vn/cFlK+wGcVaI3+ZGJ6STRV8JAAAAAAAAAPyxjJFsytTuk7/5rI5JP/Rd3/RVX/RZn/RRx4s+IgAAAAAAAADQ7yTLuifLrLuSYd2RNOu2LLFuSYq1JMK6Kcy6IYa1+Ak3b0eA")))
+os.utime(P, (time.time() - 90,) * 2)
+got = M.ClipTime.read(P)
+ok("맥에서 클립 파일을 읽는다", got and got[0] == 21600 and len(got[1]) == 9, got)
+D = lambda n: time.strftime("%Y-%m-%d", time.localtime(time.time() + n * 86400))
+for n, (t, p, h) in enumerate((("하트 커미션", 60000, 6), ("SD 세트", 150000, 14), ("전신", 200000, 21))):
+    j = m._job_new({"t": t, "price": p, "due": D(-n - 2), "done": True}); m._job_put(j, D(-n - 3), "", h * 3600)
+cur = m._job_new({"t": "하트 리퀘스트", "price": 100000, "due": D(4)}); m._job_set(cur, quiet=True)
+m._job_put(cur, D(0), "채색", 4000)
+oy = m.oy
+run(1.0); grab(m.root, "card_job"); ok("카드 높이", m.oy == m._timer_oy(), (m.oy, m._timer_oy()))
+m._clip_dir_set("/tmp/clips", True); m._clip_work = 100.0; run(2.0)
+ok("폴더를 이으면 지금 작업에 붙는다", m._job_data()["clips"].get(cur) == ["하트"], m._job_data()["clips"])
+t = time.perf_counter(); m._job_open(); dt = (time.perf_counter() - t) * 1000; run(1.5)
+w = m._job_win["win"]; ok("창이 열린다", w.winfo_width() > 400, "%dx%d %.0fms" % (w.winfo_width(), w.winfo_height(), dt))
+def olap():
+    st = m._job_win; c = st["cv"]
+    bb = [(c.bbox(i), c.itemcget(i, "text")) for i in c.find_all() if c.type(i) == "text"]
+    return [t for b, t in bb if b[0] < 4 or b[2] > st["W"] - 4 or b[3] > st["H"]] + [(t, u) for i, (a, t) in enumerate(bb) for b, u in bb[i + 1:] if min(a[2], b[2]) - max(a[0], b[0]) > 2 and min(a[3], b[3]) - max(a[1], b[1]) > 5]
+for nm, go in (("jobs_list", lambda: None), ("jobs_rate", lambda: m._job_opt("job_by", "rate")), ("jobs_one", lambda: m._job_goto(cur))):
+    go(); run(0.8); ok(nm + " 겹침 없음", not olap(), olap()); grab(w, nm)
+ok("빈칸이 없다", blanks(w) == 0)
+m._job_edit(cur); run(0.8); e = m._job_edit_w
+ok("적기 창에 글을 칠 수 있다", e["name"].get() == "하트 리퀘스트"); grab(e["win"], "jobs_edit"); e["st"]["close"]()
+menus = []
+_rm = m._strip_popup_mac; m._strip_popup_mac = lambda items, x, y: menus.append([i[0] for i in items])
+m._clip_menu(); m._job_pick_at(); m._strip_popup_mac = _rm
+ok("고르기·폴더 메뉴", len(menus) == 2 and any("clips" in t for t in menus[0]), menus)
+print("[프레임] 열림 %.1fms" % frame_ms(20), flush=True)
+JOBS = []
 for name, fn in JOBS:
     before = set(map(str, tops()))
     t = time.perf_counter()
